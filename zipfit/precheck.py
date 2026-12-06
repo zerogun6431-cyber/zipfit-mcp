@@ -123,6 +123,10 @@ def precheck(*, room: Room | None, deposit: int | None, monthly_rent: int | None
     else:
         add("확인 필요", "부채 비율", f"근저당 등 {money(debt)}이 있어요. 집 시세(또는 공시가격)를 알려 주면 보증금이 안전한지 비율로 계산해 드려요.")
 
+    if building_use and "다가구" in building_use and senior_deposits is None:
+        add("확인 필요", "선순위 보증금", "다가구주택은 먼저 들어온 세입자 보증금도 내 보증금보다 앞설 수 있어요. "
+            "집주인이나 중개사에게 선순위 임차보증금 합계를 받아(확정일자 부여현황으로 확인) 알려 주세요.")
+
     # 건축물대장
     if building_use and "근린생활" in building_use:
         add("확인 필요", "건물 용도", "건축물대장 용도가 근린생활시설이에요. 주택으로 불법 개조했을 수 있어 전세대출·보증보험이 안 될 수 있어요.")

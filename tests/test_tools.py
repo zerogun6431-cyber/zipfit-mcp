@@ -125,3 +125,8 @@ def test_duplicate_listing_shown_once():
     r = search(max_deposit=1000, max_monthly=70, deal="월세", top_n=5)
     ids = [i["room_id"] for i in r["items"]]
     assert not ("L003" in ids and "L007" in ids)
+
+
+def test_money_format():
+    from zipfit.search import money
+    assert money(500) == "500만원" and money(12000) == "1억 2,000만원" and money(90000) == "9억원"

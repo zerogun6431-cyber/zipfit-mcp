@@ -29,9 +29,15 @@ FOCUS_ALIASES = {"통학": "거리", "가까움": "거리", "저렴": "가격", 
 
 
 def money(manwon: int | float | None) -> str:
+    """만원 단위 숫자 → '500만원', '1억 2,000만원', '9억원'."""
     if manwon is None:
         return "확인 필요"
-    return f"{int(round(manwon)):,}만원"
+    v = int(round(manwon))
+    eok, rest = divmod(abs(v), 10000)
+    sign = "-" if v < 0 else ""
+    if eok == 0:
+        return f"{sign}{rest:,}만원"
+    return f"{sign}{eok}억원" if rest == 0 else f"{sign}{eok}억 {rest:,}만원"
 
 
 def map_link(place: Place | None, ids: list[str], rooms: list[Room], radius: int | None = None) -> str:
