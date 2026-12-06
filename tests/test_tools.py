@@ -1,0 +1,121 @@
+import asyncio
+import sys
+from datetime import date
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from zipfit import precheck, schedule, subsidy, terms  # noqa: E402
+from zipfit.rooms import RoomStore, parse_price  # noqa: E402
+from zipfit.search import room_detail, search_rooms  # noqa: E402
+
+TODAY = date(2026, 12, 6)
+FIX = ROOT / "tests" / "fixture_rooms.json"
+
+
+def store():
+    return RoomStore(api_url="http://invalid.local/api/rooms", snapshot=FIX)
+
+
+def run(c):
+    return asyncio.run(c)
+
+
+def search(**kw):
+    base = dict(place="연세대", max_deposit=None, max_monthly=None, deal=None, structures=None, must_options=None,
+                max_trip_min=None, move_in_by=None, include_semi_basement=False, include_rooftop=True,
+                facilities=None, focus="균형", top_n=3, today=TODAY)
+    base.update(kw)
+    return run(search_rooms(store(), **base))
+
+
+def test_parse_price():
+    assert parse_price("보증금 1,000 / 월세 91 / 관리비 9 (만원)") == ("월세", 1000, 91, 9)
+    assert parse_price("전세 9,000만 · 관리비 10만") == ("전세", 9000, 0, 10)
+    assert parse_price("보증금 500 / 월세 60") == ("월세", 500, 60, None)
+
+
+def test_search_filters_and_is_deterministic():
+    a = search(max_deposit=1000, max_monthly=70, deal="월세")
+    b = search(max_deposit=1000, max_monthly=70, deal="월세")
+    assert a["ok"] and a["display_text"] == b["display_text"]
+    ids = [i["room_id"] for i in a["items"]]
+    assert "L004" not in ids          # 반지하 기본 제외
+    assert "L002" not in ids          # 월 110만원
+    assert "L005" not in ids          # 전세
+    assert "map_link" in a and "ids=" in a["map_link"]
+    assert all(i["monthly_fixed_manwon"] <= 70 for i in a["items"])
+
+
+def test_search_zero_result_hint():
+    r = search(max_monthly=40, deal="월세")
+    assert r["count"] == 0 and "조건" in r["display_text"]
+
+
+def test_search_unknown_place():
+    r = search(place="화성 어딘가")
+    assert r["ok"] is False and r["error"] == "place_not_found"
+
+
+def test_dong_as_place():
+    r = search(place="창천동")
+    assert r["ok"] and r["place"] == "창천동"
+
+
+def test_detail_has_inquiry():
+    r = run(room_detail(store(), "l003", "이대", today=TODAY))
+    assert r["ok"] and "문의" in r["display_text"] and r["trip"]["mode"] == "도보"
+
+
+def test_precheck_levels():
+    rooms = run(store().all())
+    l001 = [x for x in rooms if x.id == "L001"][0]
+    safe = precheck.precheck(room=l001, deposit=None, monthly_rent=None, region="서울", owner_matches_landlord=True,
+                             trust_registered=False, seizure_or_auction=False, mortgage_max_claim=0,
+                             mortgage_set_date=None, senior_deposits=0, estimated_value=None, building_use="다가구주택",
+                             illegal_building=False, tax_arrears_checked=True, broker_checked=True)
+    assert safe["verdict"] == "안전" and safe["small_tenant"]["fully_covered"]
+    risky = precheck.precheck(room=None, deposit=9000, monthly_rent=0, region="서울", owner_matches_landlord=True,
+                              trust_registered=False, seizure_or_auction=False, mortgage_max_claim=20000,
+                              mortgage_set_date="2019-03-02", senior_deposits=0, estimated_value=30000,
+                              building_use="다세대주택", illegal_building=False, tax_arrears_checked=True,
+                              broker_checked=True)
+    assert risky["verdict"] == "위험" and risky["debt_ratio"] > 0.8
+    assert risky["small_tenant"]["rule"]["deposit_limit_manwon"] == 11000
+    unknown = precheck.precheck(room=l001, deposit=None, monthly_rent=None, region="서울", owner_matches_landlord=None,
+                                trust_registered=None, seizure_or_auction=None, mortgage_max_claim=None,
+                                mortgage_set_date=None, senior_deposits=None, estimated_value=None, building_use=None,
+                                illegal_building=None, tax_arrears_checked=None, broker_checked=None)
+    assert unknown["verdict"] == "확인 필요" and "부모님" in unknown["parent_card"]
+
+
+def test_terms():
+    t = terms.special_terms(has_mortgage=True, early_leave_possible=True, short_term_months=6, move_in_date="2027-02-20",
+                            repairs=["도배"], options=["에어컨"], maintenance_items="수도", maintenance_fee=7,
+                            parent_pays_deposit=True, loan_planned=False, illegal_or_neighborhood_use=False, pets=False)
+    tags = [x["tag"] for x in t["terms"]]
+    assert "근저당 처리" in tags and "중도 퇴실" in tags and "송금 계좌" in tags
+
+
+def test_schedule():
+    p = schedule.plan(move_in_date="2027-02-20", contract_date="2027-01-10", balance_date=None, months=12,
+                      deposit=1000, monthly_rent=55, rent_pay_day=25, include_subsidy_check=True, today=TODAY)
+    titles = [e["title"] for e in p["events"]]
+    assert p["contract_end"] == "2028-02-19"
+    assert "전월세 신고 마감" in titles and any("월세" in t for t in titles)
+    assert p["warnings"]  # 입주가 신고 마감(2/9)보다 늦음
+    ev = p["events"]
+    assert schedule.decode_events(schedule.encode_events(ev))[0]["title"] == ev[0]["title"]
+    assert "BEGIN:VCALENDAR" in schedule.ics_text(ev)
+
+
+def test_subsidy():
+    s = subsidy.check(age=21, lives_apart_from_parents=True, owns_home=False, parent_income_pct=None, aid_bracket=4,
+                      basic_or_near_poor=False, own_income_pct=10, hometown_far=True, lives_in_seoul=True,
+                      deposit=1000, monthly_rent=55, maint=7)
+    st = {p["program"]: p["status"] for p in s["programs"]}
+    assert st["청년월세(국토교통부)"] == "해당 가능"
+    assert st["청년월세(서울시)"] == "해당 안 됨"      # 본인 소득 48% 이하
+    assert st["주거안정장학금(한국장학재단)"] == "해당 안 됨"
+    assert s["monthly_burden_manwon"] == {"before": 62, "after": 42, "applied": "청년월세(국토교통부)"}
