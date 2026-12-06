@@ -119,3 +119,9 @@ def test_subsidy():
     assert st["청년월세(서울시)"] == "해당 안 됨"      # 본인 소득 48% 이하
     assert st["주거안정장학금(한국장학재단)"] == "해당 안 됨"
     assert s["monthly_burden_manwon"] == {"before": 62, "after": 42, "applied": "청년월세(국토교통부)"}
+
+
+def test_duplicate_listing_shown_once():
+    r = search(max_deposit=1000, max_monthly=70, deal="월세", top_n=5)
+    ids = [i["room_id"] for i in r["items"]]
+    assert not ("L003" in ids and "L007" in ids)

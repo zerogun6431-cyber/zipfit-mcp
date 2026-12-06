@@ -48,6 +48,12 @@ def map_link(place: Place | None, ids: list[str], rooms: list[Room], radius: int
     return WEB_APP_URL + "?" + urllib.parse.urlencode(q, safe=",")
 
 
+def is_duplicate(a: Room, b: Room) -> bool:
+    return (a.dong == b.dong and a.structure == b.structure and a.deposit == b.deposit and a.rent == b.rent
+            and a.maint == b.maint and a.floor_text == b.floor_text
+            and haversine_km(a.lat, a.lng, b.lat, b.lng) < 0.05)
+
+
 def _option_score(r: Room) -> float:
     have = sum(1 for o in KEY_OPTIONS if o in r.options)
     return have / len(KEY_OPTIONS)
@@ -214,7 +220,13 @@ async def search_rooms(store: RoomStore, *, place: str | None, max_deposit: int 
         c.parts = parts
         c.score = round(100 * sum(w[k] * parts[k] for k in w), 1)
     pool.sort(key=lambda c: (-c.score, c.room.monthly_fixed, c.room.id))
-    top = pool[:top_n]
+    top: list[Candidate] = []
+    for c in pool:  # 같은 방이 두 번 올라온 매물(같은 동·구조·가격·층, 50m 이내)은 하나만 보여 준다
+        if any(is_duplicate(c.room, t.room) for t in top):
+            continue
+        top.append(c)
+        if len(top) >= top_n:
+            break
 
     items, lines = [], []
     head = f"{pl.name} 기준으로 " if pl else ""
