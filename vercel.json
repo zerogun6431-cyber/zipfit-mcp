@@ -3,7 +3,7 @@
   "functions": {
     "server.py": {
       "maxDuration": 60,
-      "excludeFiles": "{tests/**,builder/**,Dockerfile,.dockerignore}"
+      "excludeFiles": "{tests/**,builder/**,kakao_relay/**,Dockerfile,.dockerignore,CLAUDE.md}"
     }
   }
 }

@@ -1,0 +1,61 @@
+# 집핏 ZipFit — 작업 안내 (Claude Code용)
+
+대학생·학부모의 자취방 계약을 돕는 AI 에이전트. 2026 Be My Agent 공모전(카카오 주관) 출품작.
+**작품 제출 마감: 2026-12-11(금) 15:00** (기획서 PDF + 시연 영상 5분 이내 + 운영 엔드포인트). 심사위원이 운영 엔드포인트를 직접 실행해 평가(재실행 일관성 30점).
+
+## 구조
+```
+사용자(학생·학부모) ─ 카카오톡(미연결, kakao_relay/) 또는 빌더 Playground
+        │
+Be My Agent 빌더 Agent '집핏 ZipFit' (slug zipfit, 변경 불가)
+  채팅 입력 → 에이전트(claude-sonnet-5-5, 지시문=builder/system_prompt.md, 현재 날짜 도구) + 세션 컨텍스트 → 채팅 출력
+        │ MCP 도구 노드(도구 모드) → 외부 MCP '집핏 도구 Vercel'
+        ▼
+이 저장소의 MCP 서버 — https://zipfit-mcp.vercel.app/mcp  (main에 push하면 Vercel이 자동 재배포)
+  ├─ 매물: 집핏 웹 데모 공개 API https://zipfit-sigma.vercel.app/api/rooms (250개, 상세는 ?ids= 10개씩)
+  ├─ 카카오맵 REST (KAKAO_REST_API_KEY): 도보·대중교통 실제 경로, 키워드·주소 검색
+  ├─ 공공데이터포털 (DATA_GO_KR_KEY): 건축HUB 건축물대장, 전월세 실거래(연립다세대·단독다가구·오피스텔)
+  └─ 규칙·제도 표: 코드에 내장(최우선변제 표, 특약, 일정 규칙, 청년월세·주거안정장학금)
+```
+키가 없으면 각 기능은 추정값·안내 문구로 동작한다. 연결 상태: `GET /healthz` → `integrations`.
+
+## 도구 7개 (server.py)
+| 단계 | 도구 | 파일 |
+|---|---|---|
+| 1 방 찾기 | `search_rooms`, `get_room` | zipfit/search.py, places.py, kakao.py |
+| 1·2 가격 | `compare_market_price` | zipfit/market.py, public_data.py |
+| 2 계약 전 점검 + 부모님 카드 | `precheck_contract` (address 주면 건축물대장 자동 조회) | zipfit/precheck.py |
+| 3 계약서 | `draft_special_terms` | zipfit/terms.py |
+| 4 계약 후 | `plan_after_contract`, `check_housing_support` | zipfit/schedule.py, subsidy.py |
+
+- `zipfit/simple_mcp.py`: Vercel(서버리스)용 무상태 JSON-RPC 처리기. `VERCEL` 또는 `ZIPFIT_SIMPLE_MCP` 환경 변수가 있으면 사용, 아니면 공식 SDK의 streamable HTTP.
+- `zipfit/landing.py`: 첫 화면(/) 소개·상태·방 찾기 체험 페이지.
+- `Dockerfile`: 빌더 자체 호스팅용(MCP Server 'zipfit-tools', 릴리즈 1.0.0 운영자 검수 중). 지금은 Vercel 외부 연결을 쓴다.
+- `kakao_relay/`: 카카오톡 오픈빌더 스킬 ↔ 빌더 운영 엔드포인트 중계 서버(이전 버전에서 가져옴, 아직 배포 안 함).
+
+## 명령
+```bash
+pip install -r requirements.txt pytest
+python -m pytest -q tests                                   # 반드시 통과시킨 뒤 push
+ROOMS_SNAPSHOT=tests/fixture_rooms.json ZIPFIT_SIMPLE_MCP=1 python server.py   # http://localhost:8000
+```
+로컬 호출 예: `curl -s localhost:8000/mcp -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_rooms","arguments":{"place":"연세대","max_monthly_manwon":70}}}'`
+
+## 지켜야 할 것
+- **결과는 결정적이어야 한다.** 같은 입력 → 같은 순위·문장(무작위 금지, 동점은 월 고정비·매물ID 순). 심사 '재실행 일관성' 항목.
+- 도구 결과의 `display_text`는 카톡에 그대로 보여 줄 문장이다. 표·제목·굵게(**) 금지, 줄바꿈과 번호 목록만. 금액은 만원 단위, `money()`로 '1억 2,000만원' 형식.
+- 카카오맵 API 응답은 저장·캐시 금지(정책). 요청마다 실시간 조회 후 버린다. 공공데이터 실거래는 12시간 메모리 캐시 가능.
+- 제도·법 수치(청년월세, 최우선변제, 전월세 신고 기준)는 표에 모여 있다. 바꿀 땐 공식 출처로 확인하고 `AS_OF`를 갱신.
+- API 키를 코드·커밋·로그에 넣지 않는다. Vercel 환경 변수로만.
+- 직방 등 외부 사이트를 크롤링하지 않는다(약관 위반 위험). 매물은 집핏 웹 데모 API 또는 `data/rooms.json` 스냅샷.
+- main에 push하면 바로 실서비스(빌더가 쓰는 주소)에 반영된다. 테스트 통과 후 push.
+- 도구 이름·인자를 바꾸면 빌더의 MCP 도구 노드 도구 목록을 새로고침해야 한다(빌더 편집기에서 MCP 도구 노드의 도구 모드를 껐다 켜거나, 사용자에게 요청).
+
+## 남은 일 (우선순위 순)
+1. **키 연결 검증**: Vercel에 `KAKAO_REST_API_KEY`, `DATA_GO_KR_KEY`(공공데이터포털 일반 인증키 Decoding)가 들어가면 `/healthz`의 integrations가 true인지, 실제 응답 형식이 코드 파싱과 맞는지 확인하고 고친다.
+   - 카카오: `/v2/routing/walk`(route.properties.totalTime 초), `/v2/routing/publictraffic`(routes[].properties.totalTime·transfers·fare.value), `/v2/local/search/address.json`(documents[].address.b_code 등)
+   - 공공데이터: `BldRgstHubService/getBrTitleInfo`(_type=json), `RTMSDataSvcRHRent|SHRent|OffiRent`(XML, 필드명 deposit/monthlyRent/excluUseAr|totalFloorAr/umdNm)
+2. **빌더 Playground 시나리오 재확인**: 연세대 추천(실제 경로 시간 표시) → "L021 가격 괜찮아?"(시세 비교) → 주소 넣은 계약 전 점검 → 특약·일정. Playground는 실행마다 기억이 없음.
+3. **빌더 Agent 릴리즈 생성**(운영자 보안 검수, 기간 미정·알림 없음) → 검수 완료 후 '배포하기' → 운영 엔드포인트 `https://zipfit.agent.be-myagent.ai/agent/v1/run`에 X-Session-Id로 이어지는 대화 확인. 마감 전에 여유 있게.
+4. (선택) 카카오톡 연결: `kakao_relay/`를 공개 HTTPS에 배포하고 오픈빌더 스킬로 등록.
+5. 기획서 PDF·시연 영상(코드 밖 작업).
