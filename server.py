@@ -21,7 +21,7 @@ from typing import Annotated, Any
 import uvicorn
 from pydantic import Field
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from mcp.server.mcpserver import MCPServer
 
@@ -205,6 +205,12 @@ async def healthz(request: Request) -> JSONResponse:
                          "today": date.today().isoformat()})
 
 
+@mcp.custom_route("/", methods=["GET"])
+async def landing(request: Request) -> HTMLResponse:
+    from zipfit.landing import LANDING_HTML
+    return HTMLResponse(LANDING_HTML)
+
+
 @mcp.custom_route("/ics", methods=["GET"])
 async def ics(request: Request) -> Response:
     try:
@@ -240,7 +246,7 @@ def build_app():
             Route("/mcp/", make_endpoint(mcp), methods=["GET", "POST", "DELETE"]),
             Route("/healthz", healthz, methods=["GET"]),
             Route("/ics", ics, methods=["GET"]),
-            Route("/", healthz, methods=["GET"]),
+            Route("/", landing, methods=["GET"]),
         ])
     else:
         app = mcp.streamable_http_app(streamable_http_path="/mcp", stateless_http=True, json_response=True,
