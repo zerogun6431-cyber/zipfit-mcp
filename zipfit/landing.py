@@ -55,8 +55,8 @@ LANDING_HTML = """<!doctype html>
 
   <h2>4단계 흐름</h2>
   <div class="steps">
-    <div class="step"><b>1단계</b><h3>방 찾기</h3><p>학교·예산·입주일로 신촌·홍대권 매물을 골라 정해진 점수식으로 순위를 매겨요.</p><code>search_rooms</code> <code>get_room</code></div>
-    <div class="step"><b>2단계</b><h3>계약 전 점검 + 부모님 확인</h3><p>등기부·건축물대장 내용으로 안전 / 확인 필요 / 위험을 판정하고 부모님께 보낼 카드를 만들어요.</p><code>precheck_contract</code></div>
+    <div class="step"><b>1단계</b><h3>방 찾기</h3><p>학교·예산·입주일로 신촌·홍대권 매물을 골라 순위를 매기고, 카카오맵 실제 경로 시간과 주변 실거래 시세를 보여 줘요.</p><code>search_rooms</code> <code>get_room</code> <code>compare_market_price</code></div>
+    <div class="step"><b>2단계</b><h3>계약 전 점검 + 부모님 확인</h3><p>등기부 내용과 건축물대장(주소로 자동 조회)으로 안전 / 확인 필요 / 위험을 판정하고 부모님께 보낼 카드를 만들어요.</p><code>precheck_contract</code></div>
     <div class="step"><b>3단계</b><h3>계약서</h3><p>중도 퇴실, 근저당, 부모님 송금 같은 상황에 맞는 특약 문구와 계약일 확인 목록을 줘요.</p><code>draft_special_terms</code></div>
     <div class="step"><b>4단계</b><h3>계약 후 처리</h3><p>전월세 신고·전입신고·월세·재계약 통보 일정을 만들고, 청년월세·주거안정장학금 자격을 확인해요.</p><code>plan_after_contract</code> <code>check_housing_support</code></div>
   </div>
@@ -78,7 +78,7 @@ LANDING_HTML = """<!doctype html>
     <div>상태 확인: <a href="/healthz">/healthz</a></div>
     <div>지도로 보기: <a href="https://zipfit-sigma.vercel.app/app" target="_blank" rel="noopener">집핏 웹 데모</a></div>
   </div>
-  <footer>매물 정보는 집핏 웹 데모 데이터 기준이며 이동 시간은 직선거리 추정이에요. 계약 점검 결과는 법률 자문이 아니라 점검표예요.</footer>
+  <footer>매물 정보는 집핏 웹 데모 데이터 기준이에요. 이동 시간은 카카오맵이 연결되면 실제 경로, 아니면 직선거리 추정이에요. 계약 점검 결과는 법률 자문이 아니라 점검표예요.</footer>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -86,7 +86,7 @@ $("mcpurl").textContent = location.origin + "/mcp";
 fetch("/healthz").then(r => r.json()).then(d => {
   $("dot").className = "dot " + (d.ok && d.rooms ? "ok" : "bad");
   $("status").textContent = d.ok && d.rooms
-    ? `정상 작동 중 · 매물 ${d.rooms}개 불러옴 · 오늘 ${d.today}`
+    ? `정상 작동 중 · 매물 ${d.rooms}개 불러옴 · 카카오맵 ${d.integrations && d.integrations.kakao_map ? "연결됨" : "미연결"} · 공공데이터 ${d.integrations && d.integrations.data_go_kr ? "연결됨" : "미연결"}`
     : `매물을 불러오지 못했어요${d.last_error ? " (" + d.last_error + ")" : ""}`;
 }).catch(() => { $("dot").className = "dot bad"; $("status").textContent = "서버에 연결하지 못했어요"; });
 
