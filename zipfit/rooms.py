@@ -172,7 +172,8 @@ class RoomStore:
         self.api_url, self.snapshot, self.ttl = api_url, snapshot, ttl
         self._rooms: list[Room] | None = None
         self._loaded_at = 0.0
-        self._lock = asyncio.Lock()
+        self._lock: asyncio.Lock | None = None
+        self._lock_loop = None
         self.source = "none"
         self.last_error: str | None = None
 
@@ -194,10 +195,16 @@ class RoomStore:
         parts = await asyncio.gather(*(batch(ids[i:i + DETAIL_BATCH]) for i in range(0, len(ids), DETAIL_BATCH)))
         return [r for p in parts for r in p]
 
+    def _get_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        if self._lock is None or self._lock_loop is not loop:  # 서버리스에서 이벤트 루프가 바뀌는 경우 대비
+            self._lock, self._lock_loop = asyncio.Lock(), loop
+        return self._lock
+
     async def all(self) -> list[Room]:
         if self._rooms is not None and (self.source == "snapshot" or time.time() - self._loaded_at < self.ttl):
             return self._rooms
-        async with self._lock:
+        async with self._get_lock():
             if self._rooms is not None and (self.source == "snapshot" or time.time() - self._loaded_at < self.ttl):
                 return self._rooms
             if self.snapshot.exists():

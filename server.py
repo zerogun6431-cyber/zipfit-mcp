@@ -8,6 +8,7 @@
   ZIPFIT_WEB_URL      지도 링크를 만들 웹 주소 (기본: https://zipfit-sigma.vercel.app/app)
   KAKAO_REST_API_KEY  사전에 없는 장소 이름을 카카오 로컬 검색으로 찾을 때 (시크릿)
   PUBLIC_BASE_URL     이 서버의 공개 주소. 있으면 일정 .ics 링크를 만든다
+  ZIPFIT_SIMPLE_MCP   설정하면(또는 Vercel에서는 자동) SDK 세션 매니저 없이 무상태 JSON 처리기로 /mcp를 연다
   MCP_AUTH_TOKEN      설정하면 Authorization: Bearer <토큰> 이 있어야 호출 가능 (시크릿)
 """
 from __future__ import annotations
@@ -228,7 +229,22 @@ class BearerAuth:
 
 
 def build_app():
-    app = mcp.streamable_http_app(streamable_http_path="/mcp", stateless_http=True, json_response=True, host="0.0.0.0")
+    if os.environ.get("VERCEL") or os.environ.get("ZIPFIT_SIMPLE_MCP"):
+        # 서버리스: 세션 매니저 없이 요청마다 JSON으로 답하는 무상태 처리기
+        from starlette.applications import Starlette
+        from starlette.routing import Route
+
+        from zipfit.simple_mcp import make_endpoint
+        app = Starlette(routes=[
+            Route("/mcp", make_endpoint(mcp), methods=["GET", "POST", "DELETE"]),
+            Route("/mcp/", make_endpoint(mcp), methods=["GET", "POST", "DELETE"]),
+            Route("/healthz", healthz, methods=["GET"]),
+            Route("/ics", ics, methods=["GET"]),
+            Route("/", healthz, methods=["GET"]),
+        ])
+    else:
+        app = mcp.streamable_http_app(streamable_http_path="/mcp", stateless_http=True, json_response=True,
+                                      host="0.0.0.0")
     token = os.environ.get("MCP_AUTH_TOKEN", "").strip()
     return BearerAuth(app, token) if token else app
 
