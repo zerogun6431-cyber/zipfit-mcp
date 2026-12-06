@@ -1,20 +1,15 @@
 """장소 이름 → 좌표, 거리·소요 시간 추정.
 
 신촌·홍대권 학교와 역은 사전에 넣어 두고, 사전에 없는 곳은 KAKAO_REST_API_KEY가 있을 때만
-카카오 로컬 키워드 검색으로 찾는다. 소요 시간은 직선거리로 추정한 값이며 응답에 '추정'으로 표시한다.
+카카오 키워드·주소 검색으로 찾는다. 여기 소요 시간은 직선거리 추정이고, 추천한 방은 kakao.trip으로 실제 경로 시간을 다시 구한다.
 """
 from __future__ import annotations
 
-import asyncio
-import json
 import math
-import os
 import re
-import urllib.parse
-import urllib.request
 from dataclasses import dataclass
 
-KAKAO_KEY = os.environ.get("KAKAO_REST_API_KEY", "").strip()
+from . import kakao
 
 # (위도, 경도) — 학교는 정문 부근, 역은 역 중심 부근의 대략적인 좌표
 GAZETTEER: dict[str, tuple[float, float]] = {
@@ -127,18 +122,6 @@ def lookup_offline(query: str) -> Place | None:
     return None
 
 
-def _kakao_keyword(query: str) -> Place | None:
-    url = "https://dapi.kakao.com/v2/local/search/keyword.json?" + urllib.parse.urlencode(
-        {"query": query, "x": "126.9369", "y": "37.5552", "sort": "accuracy", "size": 1})
-    req = urllib.request.Request(url, headers={"Authorization": f"KakaoAK {KAKAO_KEY}"})
-    with urllib.request.urlopen(req, timeout=5) as r:  # noqa: S310
-        docs = json.loads(r.read().decode("utf-8")).get("documents", [])
-    if not docs:
-        return None
-    d = docs[0]
-    return Place(d.get("place_name") or query, float(d["y"]), float(d["x"]), "kakao")
-
-
 async def resolve(query: str, dong_centroids: dict[str, tuple[float, float]]) -> Place | None:
     p = lookup_offline(query)
     if p:
@@ -147,9 +130,15 @@ async def resolve(query: str, dong_centroids: dict[str, tuple[float, float]]) ->
     for dong, (lat, lng) in dong_centroids.items():
         if _norm(dong) == q or _norm(dong).removesuffix("동") == q:
             return Place(dong, lat, lng, "dong")
-    if KAKAO_KEY:
+    if kakao.enabled():
         try:
-            return await asyncio.to_thread(_kakao_keyword, query)
+            if re.search(r"\d", query) and re.search(r"(동|로|길|가)\s*\d", query):
+                a = await kakao.address(query)
+                if a:
+                    return Place(a["address_name"], a["lat"], a["lng"], "kakao")
+            k = await kakao.keyword(query)
+            if k:
+                return Place(k["name"], k["lat"], k["lng"], "kakao")
         except Exception:  # noqa: BLE001
             return None
     return None

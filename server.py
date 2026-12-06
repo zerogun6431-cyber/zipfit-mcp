@@ -6,7 +6,8 @@
 환경 변수(모두 선택)
   ROOMS_API_URL       매물 API (기본: 집핏 웹 데모 /api/rooms)
   ZIPFIT_WEB_URL      지도 링크를 만들 웹 주소 (기본: https://zipfit-sigma.vercel.app/app)
-  KAKAO_REST_API_KEY  사전에 없는 장소 이름을 카카오 로컬 검색으로 찾을 때 (시크릿)
+  KAKAO_REST_API_KEY  카카오맵: 실제 도보·대중교통 시간, 장소·주소 검색 (시크릿)
+  DATA_GO_KR_KEY      공공데이터포털 일반 인증키(Decoding): 건축물대장, 전월세 실거래가 (시크릿)
   PUBLIC_BASE_URL     이 서버의 공개 주소. 있으면 일정 .ics 링크를 만든다
   ZIPFIT_SIMPLE_MCP   설정하면(또는 Vercel에서는 자동) SDK 세션 매니저 없이 무상태 JSON 처리기로 /mcp를 연다
   MCP_AUTH_TOKEN      설정하면 Authorization: Bearer <토큰> 이 있어야 호출 가능 (시크릿)
@@ -25,7 +26,10 @@ from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from mcp.server.mcpserver import MCPServer
 
+from zipfit import kakao
+from zipfit import market as market_mod
 from zipfit import precheck as precheck_mod
+from zipfit import public_data
 from zipfit import schedule as schedule_mod
 from zipfit import subsidy as subsidy_mod
 from zipfit import terms as terms_mod
@@ -35,7 +39,7 @@ from zipfit.search import room_detail, search_rooms
 INSTRUCTIONS = (
     "집핏: 대학생과 학부모의 자취방 계약 도우미 도구. 단계별로 search_rooms(방 찾기) → get_room(상세·중개사 문의) → "
     "precheck_contract(계약 전 점검·부모님 카드) → draft_special_terms(특약) → plan_after_contract(일정) 순서로 쓰고, "
-    "check_housing_support(지원금)는 필요할 때 쓴다. 각 결과의 display_text를 그대로 보여 주고 숫자는 바꾸지 않는다."
+    "check_housing_support(지원금)와 compare_market_price(주변 실거래 시세)는 필요할 때 쓴다. 각 결과의 display_text를 그대로 보여 주고 숫자는 바꾸지 않는다."
 )
 
 mcp = MCPServer(name="zipfit", title="집핏 자취방 계약 도우미", instructions=INSTRUCTIONS, version="1.0.0")
@@ -88,6 +92,7 @@ async def get_room(
 @mcp.tool()
 async def precheck_contract(
     room_id: Annotated[str | None, Field(description="점검할 매물 번호(있으면 가격을 자동으로 채움)")] = None,
+    address: Annotated[str | None, Field(description="계약할 집의 지번 또는 도로명 주소. 예: '서울 마포구 노고산동 31-12'. 있으면 건축물대장을 자동 조회")] = None,
     deposit_manwon: Annotated[int | None, Field(description="보증금(만원). room_id가 없으면 필수")] = None,
     monthly_rent_manwon: Annotated[int | None, Field(description="월세(만원)")] = None,
     region: Annotated[str, Field(description="'서울' / '과밀억제권역' / '광역시' / '그 밖의 지역'")] = "서울",
@@ -114,13 +119,68 @@ async def precheck_contract(
             room = None
     if room is None and deposit_manwon is None:
         return {"ok": False, "error": "need_deposit", "display_text": "보증금 금액이나 매물 번호를 알려 주세요."}
-    return precheck_mod.precheck(
+    building, building_note = None, None
+    if address:
+        building, building_note = await _lookup_building(address)
+        if building and building_use is None:
+            building_use = building.get("main_purpose")
+    result = precheck_mod.precheck(
         room=room, deposit=deposit_manwon, monthly_rent=monthly_rent_manwon, region=region,
         owner_matches_landlord=owner_matches_landlord, trust_registered=trust_registered,
         seizure_or_auction=seizure_or_auction, mortgage_max_claim=mortgage_max_claim_manwon,
         mortgage_set_date=mortgage_set_date, senior_deposits=senior_deposits_manwon,
         estimated_value=estimated_value_manwon, building_use=building_use, illegal_building=illegal_building,
         tax_arrears_checked=tax_arrears_checked, broker_checked=broker_checked)
+    if building:
+        info = (f"건축물대장({building.get('address')}): 주용도 {building.get('main_purpose') or '?'}"
+                + (f"({building['etc_purpose']})" if building.get("etc_purpose") else "")
+                + (f", 가구 {building['families']}" if building.get("families") else "")
+                + (f", 세대 {building['households']}" if building.get("households") else "")
+                + (f", 사용승인 {building['use_approval']}" if building.get("use_approval") else "")
+                + ". 위반건축물 표시는 정부24 건축물대장 열람에서 확인하세요.")
+        result["building"] = building
+        result["display_text"] += "\n- " + info
+    elif building_note:
+        result["display_text"] += "\n- " + building_note
+    return result
+
+
+async def _lookup_building(address: str) -> tuple[dict | None, str | None]:
+    if not (kakao.enabled() and public_data.enabled()):
+        return None, "건축물대장 자동 조회는 카카오맵·공공데이터 키를 연결하면 쓸 수 있어요."
+    try:
+        a = await kakao.address(address)
+        if not a:
+            return None, f"'{address}' 주소를 찾지 못해 건축물대장을 조회하지 못했어요. 지번 주소로 다시 알려 주세요."
+        b = await public_data.building_title(a["b_code"], a["main_no"], a["sub_no"], a["mountain"])
+        if not b:
+            return None, f"{a['address_name']}의 건축물대장 표제부가 없어요(무허가·미등재 건물인지 확인 필요)."
+        return b, None
+    except Exception as e:  # noqa: BLE001
+        return None, f"건축물대장 조회 중 오류가 났어요({type(e).__name__}). 정부24에서 직접 열람해 주세요."
+
+
+@mcp.tool()
+async def compare_market_price(
+    room_id: Annotated[str | None, Field(description="비교할 매물 번호. 예: 'L021'")] = None,
+    dong: Annotated[str | None, Field(description="매물 번호가 없을 때: 법정동 이름. 예: '창천동'")] = None,
+    area_m2: Annotated[float | None, Field(description="매물 번호가 없을 때: 전용면적(㎡)")] = None,
+    deposit_manwon: Annotated[int | None, Field(description="매물 번호가 없을 때: 보증금(만원)")] = None,
+    monthly_rent_manwon: Annotated[int | None, Field(description="매물 번호가 없을 때: 월세(만원). 전세면 0")] = None,
+    months: Annotated[int, Field(description="최근 몇 개월 실거래와 비교할지(3~12). 기본 6", ge=3, le=12)] = 6,
+) -> dict[str, Any]:
+    """[1·2단계 가격 확인] 국토교통부 전월세 실거래가(연립다세대·단독다가구·오피스텔)에서 같은 동·비슷한 면적·같은 거래 유형의
+    최근 거래를 모아 중앙값과 비교해 이 방이 싼 편/비슷한 편/비싼 편인지 알려 준다. "이 가격 괜찮아?", 부모님의 가격 확인에 쓴다."""
+    room = None
+    if room_id:
+        try:
+            room = await store.get(room_id)
+        except RoomsUnavailable:
+            room = None
+        if room is None:
+            return {"ok": False, "error": "not_found", "display_text": f"{room_id} 매물을 찾지 못했어요."}
+    return await market_mod.compare(room=room, dong=dong, area=area_m2, deposit=deposit_manwon,
+                                    rent=monthly_rent_manwon, deal=None, months=months)
 
 
 @mcp.tool()
@@ -202,7 +262,8 @@ async def healthz(request: Request) -> JSONResponse:
     except RoomsUnavailable:
         pass
     return JSONResponse({"ok": True, "rooms": n, "source": store.source, "last_error": store.last_error,
-                         "today": date.today().isoformat()})
+                         "today": date.today().isoformat(),
+                         "integrations": {"kakao_map": kakao.enabled(), "data_go_kr": public_data.enabled()}})
 
 
 @mcp.custom_route("/", methods=["GET"])

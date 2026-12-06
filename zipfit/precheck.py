@@ -134,6 +134,8 @@ def precheck(*, room: Room | None, deposit: int | None, monthly_rent: int | None
         add("확인 필요", "위반건축물", "건축물대장에 위반건축물 표시가 있어요. 대출·보증보험이 제한되고 원상복구 문제가 생길 수 있어요.")
     if building_use is None and illegal_building is None:
         add("확인 필요", "건축물대장", "정부24에서 건축물대장을 떼서 용도(주택인지)와 위반건축물 표시를 확인해 주세요.")
+    elif illegal_building is None:
+        add("확인 필요", "위반건축물", "정부24 건축물대장 열람 첫 장 위쪽에 '위반건축물' 표시가 있는지 확인해 주세요.")
 
     if tax_arrears_checked is not True:
         add("확인 필요", "체납 세금", "집주인의 국세·지방세 체납 여부를 확인해 주세요(완납증명서 요청 또는 계약 뒤 입주 전 미납국세 열람).")

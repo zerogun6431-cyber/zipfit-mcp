@@ -10,6 +10,9 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+import asyncio
+
+from . import kakao
 from .places import Place, commute, haversine_km, resolve
 from .rooms import FACILITY_KINDS, Room, RoomStore
 
@@ -234,6 +237,15 @@ async def search_rooms(store: RoomStore, *, place: str | None, max_deposit: int 
         if len(top) >= top_n:
             break
 
+    real_trips = False
+    if pl is not None and kakao.enabled():  # 추천한 방만 카카오맵으로 실제 경로 시간을 조회(저장하지 않음)
+        results = await asyncio.gather(*(kakao.trip((c.room.lat, c.room.lng), (pl.lat, pl.lng)) for c in top),
+                                       return_exceptions=True)
+        for c, t in zip(top, results):
+            if isinstance(t, dict):
+                c.trip = t
+                real_trips = True
+
     items, lines = [], []
     head = f"{pl.name} 기준으로 " if pl else ""
     lines.append(f"{head}조건에 맞는 방 {len(pool)}곳 중 {len(top)}곳을 골랐어요." if len(pool) > len(top)
@@ -242,6 +254,8 @@ async def search_rooms(store: RoomStore, *, place: str | None, max_deposit: int 
         r = c.room
         why = _reasons(c, pool, pl, life_kinds)
         warn = cautions(r, today)
+        if max_trip_min is not None and c.trip and c.trip.get("source") == "kakao" and c.trip["minutes"] > max_trip_min:
+            warn.insert(0, f"실제 경로로는 {c.trip['minutes']}분이라 원하신 {max_trip_min}분보다 길어요")
         price = (f"전세 {money(r.deposit)}" if r.deal == "전세" else
                  f"보증금 {r.deposit:,} / 월세 {r.rent:,}") + (f" / 관리비 {r.maint:,}" if r.maint is not None else " / 관리비 미확인")
         lines.append("")
@@ -266,8 +280,10 @@ async def search_rooms(store: RoomStore, *, place: str | None, max_deposit: int 
     lines.append(f"지도에서 보기: {link}")
     dd = max((r.data_date for r in rooms if r.data_date), default=None)
     if dd:
-        lines.append(f"(매물 정보 {dd.isoformat()} 기준 · 이동 시간은 직선거리로 추정)")
+        how = "카카오맵 실시간 경로 기준" if real_trips else "직선거리로 추정"
+        lines.append(f"(매물 정보 {dd.isoformat()} 기준 · 이동 시간은 {how})")
     return {"ok": True, "count": len(pool), "focus": focus, "place": pl.name if pl else None,
+            "trip_source": "kakao" if real_trips else "estimate",
             "items": items, "map_link": link, "display_text": "\n".join(lines)}
 
 
@@ -281,6 +297,12 @@ async def room_detail(store: RoomStore, room_id: str, place: str | None = None,
     if place:
         pl = await resolve(place, {})
     trip = commute(haversine_km(pl.lat, pl.lng, r.lat, r.lng)) if pl else None
+    if pl and kakao.enabled():
+        try:
+            real = await kakao.trip((r.lat, r.lng), (pl.lat, pl.lng))
+            trip = real or trip
+        except Exception:  # noqa: BLE001
+            pass
     fac = ", ".join(f"{k} {v}분" for k, v in r.facilities.items())
     lines = [
         f"{r.title} · {r.id}",
@@ -293,7 +315,7 @@ async def room_detail(store: RoomStore, room_id: str, place: str | None = None,
         f"주변(도보): {fac}" if fac else "",
     ]
     if trip and pl:
-        lines.append(f"{pl.name}까지: {trip['text']}(추정)")
+        lines.append(f"{pl.name}까지: {trip['text']}" + ("" if trip.get("source") == "kakao" else "(직선거리 추정)"))
     if r.stations:
         lines.append(f"가까운 역: {', '.join(r.stations[:3])}")
     warn = cautions(r, today)
