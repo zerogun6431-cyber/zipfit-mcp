@@ -81,3 +81,127 @@ def test_market_without_key(monkeypatch):
     monkeypatch.delenv("DATA_GO_KR_KEY", raising=False)
     r = run(market.compare(room=None, dong="노고산동", area=20, deposit=500, rent=45, deal=None))
     assert r["ok"] is False and r["error"] == "no_key"
+
+
+# ---- 공식 문서 예시 응답 / 실제 오류 응답으로 파싱 확인 ----
+
+# developers.kakao.com/docs/ko/kakaomap/rest-api 예제 응답(경로 단계 생략)
+KAKAO_DOC_WALK = {"route": {"properties": {"totalDistance": 4025, "totalTime": 3914, "landingUrl": "https://map.kakao.com/link/by/walk/x"},
+                            "legs": [{"properties": {"distance": 4025, "time": 3914}, "steps": []}]}, "status": "OK"}
+KAKAO_DOC_TRANSIT = {"status": "OK", "properties": {"total": 15, "bus": 9, "subway": 1, "busAndSubway": 5},
+                     "routes": [{"properties": {"type": "BUS", "totalDistance": 5013, "totalTime": 2115, "transfers": 0,
+                                                "fare": {"value": 1350}},
+                                 "steps": [{"properties": {"guidance": "마을 76", "type": "BUS", "distance": 4127, "time": 1158}},
+                                           {"properties": {"guidance": "도보", "type": "WALKING", "distance": 300, "time": 240}}]}]}
+KAKAO_DOC_ADDRESS = {"meta": {"total_count": 4}, "documents": [{
+    "address_name": "전북 익산시 부송동 100", "y": "35.97664845766847", "x": "126.99597295767953", "address_type": "REGION_ADDR",
+    "address": {"address_name": "전북 익산시 부송동 100", "h_code": "4514069000", "b_code": "4514013400", "mountain_yn": "N",
+                "main_address_no": "100", "sub_address_no": "", "x": "126.99597295767953", "y": "35.97664845766847"}}]}
+# apis.data.go.kr 에 등록되지 않은 키로 호출했을 때 실제로 받은 응답
+DATA_GO_KR_BAD_KEY = """<?xml version="1.0" encoding="UTF-8"?>
+<OpenAPI_ServiceResponse>
+<cmmMsgHeader>
+  <errMsg>SERVICE_KEY_IS_NOT_REGISTERED_ERROR</errMsg>
+  <returnAuthMsg>등록되지 않은 서비스키</returnAuthMsg>
+  <returnReasonCode>30</returnReasonCode>
+</cmmMsgHeader>
+</OpenAPI_ServiceResponse>"""
+
+
+def test_kakao_parsers_match_doc_samples():
+    assert kakao.parse_walk(KAKAO_DOC_WALK) == {"minutes": 65, "meters": 4025}
+    t = kakao.parse_transit(KAKAO_DOC_TRANSIT)
+    assert t["minutes"] == 35 and t["transfers"] == 0 and t["fare_won"] == 1350 and t["walk_minutes"] == 4
+    a = kakao.parse_address(KAKAO_DOC_ADDRESS)
+    assert a["b_code"] == "4514013400" and a["main_no"] == "100" and a["sub_no"] == "0" and not a["mountain"]
+    assert kakao.parse_walk({"status": "TOO_FAR_AWAY"}) is None
+    assert kakao.parse_transit({"status": "EQUAL_POINTS"}) is None
+
+
+def test_data_go_kr_bad_key_message():
+    import pytest
+    with pytest.raises(RuntimeError, match="등록되지 않은 서비스키"):
+        public_data._parse_rent_xml(DATA_GO_KR_BAD_KEY)
+
+
+def test_encoding_key_is_decoded_once(monkeypatch):
+    monkeypatch.setenv("DATA_GO_KR_KEY", "abc%2Bdef%2Fg%3D%3D")   # Encoding 키를 잘못 넣은 경우
+    assert public_data.key() == "abc+def/g=="
+    assert "serviceKey=abc%2Bdef%2Fg%3D%3D&" in public_data._url("X/Y", {"a": 1})
+    monkeypatch.setenv("DATA_GO_KR_KEY", "abc+def/g==")           # Decoding 키
+    assert "serviceKey=abc%2Bdef%2Fg%3D%3D&" in public_data._url("X/Y", {"a": 1})
+
+
+def test_rent_pages_until_total(monkeypatch):
+    monkeypatch.setenv("DATA_GO_KR_KEY", "k")
+    page_xml = ("<response><header><resultCode>000</resultCode></header><body><items>{items}</items>"
+                "<numOfRows>2</numOfRows><pageNo>{p}</pageNo><totalCount>3</totalCount></body></response>")
+    pages = {1: ITEM.format(dong="창천동", dep="500", rent=50, area=20) * 2, 2: ITEM.format(dong="창천동", dep="1,000", rent=40, area=21)}
+    calls = []
+
+    def fake(url):
+        p = int(url.split("pageNo=")[1].split("&")[0])
+        calls.append(p)
+        return page_xml.format(items=pages.get(p, ""), p=p)
+    monkeypatch.setattr(public_data, "_fetch", fake)
+    public_data._rent_cache.clear()
+    deals = run(public_data.rent_deals("연립다세대", "11410", "202610"))
+    assert calls == [1, 2] and len(deals) == 3 and deals[-1]["deposit"] == 1000
+
+
+def test_diagnose_reports_parsed_and_throttles(monkeypatch):
+    from zipfit import diagnose
+    monkeypatch.setenv("KAKAO_REST_API_KEY", "kakao-secret")
+    monkeypatch.setenv("DATA_GO_KR_KEY", "dgk-secret")
+
+    def fake_get(path, params):
+        return {kakao.WALK: KAKAO_DOC_WALK, kakao.TRANSIT: KAKAO_DOC_TRANSIT, kakao.ADDRESS: KAKAO_DOC_ADDRESS,
+                kakao.KEYWORD: {"documents": [{"place_name": "신촌역", "x": "126.9369", "y": "37.5552"}]}}[path]
+    building = {"response": {"header": {"resultCode": "00"}, "body": {"items": {"item": {
+        "platPlc": "서울특별시 서대문구 신촌동 134", "mainPurpsCdNm": "교육연구시설", "useAprDay": "19700101", "totArea": "1000"}}}}}
+
+    def fake_fetch(url):
+        if "BldRgstHubService" in url:
+            return json.dumps(building)
+        if "OffiRent" in url:
+            raise RuntimeError("data.go.kr 500: key=dgk-secret 오류")
+        return RENT_XML.format(items=ITEM.format(dong="노고산동", dep="1,000", rent=50, area=20))
+    monkeypatch.setattr(kakao, "_get", fake_get)
+    monkeypatch.setattr(public_data, "_fetch", fake_fetch)
+    monkeypatch.setattr(diagnose, "_last_run", 0.0)
+    status, c = run(diagnose.run(today=date(2026, 12, 6)))
+    assert status == 200
+    assert c["kakao_walk"] == {"ok": True, "parsed": {"minutes": 65, "meters": 4025}}
+    assert c["kakao_transit"]["ok"] and c["kakao_address"]["parsed"]["b_code"] == "4514013400"
+    assert c["building_title"]["ok"] and c["building_title"]["parsed"]["main_purpose"] == "교육연구시설"
+    r = c["rent_연립다세대"]
+    assert r["ok"] and r["month"] == "202610" and r["normalized"] == "1/1" and "monthlyRent" in r["fields"]
+    off = c["rent_오피스텔"]
+    assert off["ok"] is False and "dgk-secret" not in off["error"] and "***" in off["error"]
+    assert c["all_ok"] is False
+    assert run(diagnose.run())[0] == 429   # 30초 안에 다시 부르면 실행하지 않음
+
+
+def test_diagnose_shows_unexpected_shape(monkeypatch):
+    from zipfit import diagnose
+    monkeypatch.setenv("KAKAO_REST_API_KEY", "k")
+    monkeypatch.delenv("DATA_GO_KR_KEY", raising=False)
+    monkeypatch.setattr(kakao, "_get", lambda path, params: {"status": "OK", "result": {}})
+    monkeypatch.setattr(diagnose, "_last_run", 0.0)
+    _, c = run(diagnose.run())
+    assert c["kakao_walk"] == {"ok": False, "parsed": None, "status": "OK", "response_keys": ["result", "status"]}
+    assert c["data_go_kr"]["error"] == "no_key"
+
+
+def test_data_go_kr_403_bad_key_is_readable(monkeypatch):
+    """실제로는 등록 안 된 키에 HTTP 403 + XML 본문이 온다 → 사용자에게 XML 대신 짧은 문구."""
+    import io
+    import urllib.error
+    import pytest
+
+    def fake_urlopen(req, timeout=None):
+        raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, io.BytesIO(DATA_GO_KR_BAD_KEY.encode()))
+    monkeypatch.setattr(public_data.urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(RuntimeError) as ei:
+        public_data._fetch("https://apis.data.go.kr/x")
+    assert str(ei.value) == "data.go.kr 인증 오류: 등록되지 않은 서비스키"

@@ -261,9 +261,14 @@ async def healthz(request: Request) -> JSONResponse:
         n = len(await store.all())
     except RoomsUnavailable:
         pass
-    return JSONResponse({"ok": True, "rooms": n, "source": store.source, "last_error": store.last_error,
-                         "today": date.today().isoformat(),
-                         "integrations": {"kakao_map": kakao.enabled(), "data_go_kr": public_data.enabled()}})
+    body = {"ok": True, "rooms": n, "source": store.source, "last_error": store.last_error,
+            "today": date.today().isoformat(),
+            "integrations": {"kakao_map": kakao.enabled(), "data_go_kr": public_data.enabled()}}
+    if request.query_params.get("check"):  # ?check=1: 키로 실제 API를 한 번씩 호출해 응답 파싱까지 확인
+        from zipfit import diagnose
+        status, body["checks"] = await diagnose.run()
+        return JSONResponse(body, status_code=status)
+    return JSONResponse(body)
 
 
 @mcp.custom_route("/", methods=["GET"])

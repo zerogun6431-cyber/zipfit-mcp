@@ -41,9 +41,18 @@ async def get(path: str, params: dict[str, Any]) -> dict[str, Any]:
     return await asyncio.to_thread(_get, path, params)
 
 
-async def keyword(query: str, x: float = 126.9369, y: float = 37.5552) -> dict | None:
-    """키워드로 장소 검색 → 첫 결과 {name, lat, lng, address}."""
-    d = await get("/v2/local/search/keyword.json", {"query": query, "x": x, "y": y, "sort": "accuracy", "size": 1})
+WALK = "/v2/routing/walk"
+TRANSIT = "/v2/routing/publictraffic"
+ADDRESS = "/v2/local/search/address.json"
+KEYWORD = "/v2/local/search/keyword.json"
+
+
+def route_params(start: tuple[float, float], end: tuple[float, float]) -> dict[str, Any]:
+    """(lat, lng) 두 점 → 카카오 경로 API 파라미터(x=경도, y=위도)."""
+    return {"start_x": start[1], "start_y": start[0], "end_x": end[1], "end_y": end[0]}
+
+
+def parse_keyword(d: dict[str, Any], query: str) -> dict | None:
     docs = d.get("documents") or []
     if not docs:
         return None
@@ -52,9 +61,7 @@ async def keyword(query: str, x: float = 126.9369, y: float = 37.5552) -> dict |
             "address": p.get("road_address_name") or p.get("address_name")}
 
 
-async def address(query: str) -> dict | None:
-    """주소로 좌표 변환 → 지번 주소 정보(b_code 10자리, 본번·부번, 산 여부)."""
-    d = await get("/v2/local/search/address.json", {"query": query, "size": 1})
+def parse_address(d: dict[str, Any]) -> dict | None:
     docs = d.get("documents") or []
     if not docs:
         return None
@@ -67,19 +74,16 @@ async def address(query: str) -> dict | None:
             "mountain": a.get("mountain_yn") == "Y", "lat": float(doc["y"]), "lng": float(doc["x"])}
 
 
-async def walk(start: tuple[float, float], end: tuple[float, float]) -> dict | None:
-    """도보 경로 (start/end = (lat, lng)) → {minutes, meters}."""
-    d = await get("/v2/routing/walk", {"start_x": start[1], "start_y": start[0], "end_x": end[1], "end_y": end[0]})
+def parse_walk(d: dict[str, Any]) -> dict | None:
+    """도보 응답: {status, route: {properties: {totalTime(초), totalDistance(m)}, legs}}."""
     if d.get("status") != "OK" or not d.get("route"):
         return None
     p = d["route"].get("properties") or {}
     return {"minutes": max(1, round((p.get("totalTime") or 0) / 60)), "meters": p.get("totalDistance")}
 
 
-async def transit(start: tuple[float, float], end: tuple[float, float]) -> dict | None:
-    """대중교통 경로 → 가장 빠른 경로 {minutes, transfers, fare_won, walk_minutes, meters}."""
-    d = await get("/v2/routing/publictraffic",
-                  {"start_x": start[1], "start_y": start[0], "end_x": end[1], "end_y": end[0]})
+def parse_transit(d: dict[str, Any]) -> dict | None:
+    """대중교통 응답: {status, routes: [{properties: {totalTime(초), transfers, fare: {value}}, steps}]}."""
     routes = d.get("routes") or []
     if d.get("status") != "OK" or not routes:
         return None
@@ -91,6 +95,26 @@ async def transit(start: tuple[float, float], end: tuple[float, float]) -> dict 
     return {"minutes": max(1, round((p.get("totalTime") or 0) / 60)), "transfers": p.get("transfers"),
             "fare_won": fare.get("value") if isinstance(fare, dict) else fare,
             "walk_minutes": round(walk_sec / 60), "meters": p.get("totalDistance")}
+
+
+async def keyword(query: str, x: float = 126.9369, y: float = 37.5552) -> dict | None:
+    """키워드로 장소 검색 → 첫 결과 {name, lat, lng, address}."""
+    return parse_keyword(await get(KEYWORD, {"query": query, "x": x, "y": y, "sort": "accuracy", "size": 1}), query)
+
+
+async def address(query: str) -> dict | None:
+    """주소로 좌표 변환 → 지번 주소 정보(b_code 10자리, 본번·부번, 산 여부)."""
+    return parse_address(await get(ADDRESS, {"query": query, "size": 1}))
+
+
+async def walk(start: tuple[float, float], end: tuple[float, float]) -> dict | None:
+    """도보 경로 (start/end = (lat, lng)) → {minutes, meters}."""
+    return parse_walk(await get(WALK, route_params(start, end)))
+
+
+async def transit(start: tuple[float, float], end: tuple[float, float]) -> dict | None:
+    """대중교통 경로 → 가장 빠른 경로 {minutes, transfers, fare_won, walk_minutes, meters}."""
+    return parse_transit(await get(TRANSIT, route_params(start, end)))
 
 
 async def trip(start: tuple[float, float], end: tuple[float, float], walk_limit_min: int = 20) -> dict | None:

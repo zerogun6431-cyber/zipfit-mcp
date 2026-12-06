@@ -19,6 +19,8 @@ from typing import Any
 BASE = "https://apis.data.go.kr/1613000"
 TIMEOUT = float(os.environ.get("DATA_GO_KR_TIMEOUT_SEC", "10"))
 CACHE_TTL = 12 * 3600
+PAGE_ROWS = 1000   # 한 번에 받을 거래 수. totalCount가 더 크면 다음 쪽을 이어 받는다
+MAX_PAGES = 5
 
 RENT_APIS = {
     "연립다세대": "RTMSDataSvcRHRent/getRTMSDataSvcRHRent",
@@ -38,7 +40,9 @@ LAWD_NAME = {"11410": "서대문구", "11440": "마포구"}
 
 
 def key() -> str:
-    return os.environ.get("DATA_GO_KR_KEY", "").strip()
+    """일반 인증키(Decoding). Encoding 키(%2B 등 포함)를 넣었으면 풀어서 쓴다(그대로 쓰면 두 번 인코딩돼 '등록되지 않은 서비스키')."""
+    k = os.environ.get("DATA_GO_KR_KEY", "").strip()
+    return urllib.parse.unquote(k) if "%" in k else k
 
 
 def enabled() -> bool:
@@ -51,7 +55,9 @@ def _fetch(url: str) -> str:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:  # noqa: S310 (공공데이터포털 고정 주소)
             return r.read().decode("utf-8")
     except urllib.error.HTTPError as e:
-        raise RuntimeError(f"data.go.kr {e.code}: {e.read().decode('utf-8', 'ignore')[:200]}") from e
+        body = e.read().decode("utf-8", "ignore")
+        _check_error_text(body)  # 키 오류는 HTTP 403 + XML 본문으로 온다 → '등록되지 않은 서비스키' 같은 문구로
+        raise RuntimeError(f"data.go.kr {e.code}: {body[:200]}") from e
 
 
 def _url(path: str, params: dict[str, Any]) -> str:
@@ -121,7 +127,8 @@ async def building_title(b_code: str, main_no: str, sub_no: str, mountain: bool)
 _rent_cache: dict[tuple[str, str, str], tuple[float, list[dict[str, Any]]]] = {}
 
 
-def _parse_rent_xml(text: str) -> list[dict[str, Any]]:
+def _parse_rent_xml(text: str) -> tuple[list[dict[str, Any]], int | None]:
+    """실거래 XML → (거래 목록, totalCount)."""
     _check_error_text(text)
     root = ET.fromstring(text)
     code = root.findtext(".//resultCode")
@@ -130,7 +137,8 @@ def _parse_rent_xml(text: str) -> list[dict[str, Any]]:
     out = []
     for it in root.iter("item"):
         out.append({c.tag: (c.text or "").strip() for c in it})
-    return out
+    total = (root.findtext(".//totalCount") or "").strip()
+    return out, int(total) if total.isdigit() else None
 
 
 def _num(v: Any) -> float | None:
@@ -161,8 +169,13 @@ async def rent_deals(kind: str, lawd: str, ym: str) -> list[dict[str, Any]]:
     hit = _rent_cache.get(ck)
     if hit and time.time() - hit[0] < CACHE_TTL:
         return hit[1]
-    url = _url(RENT_APIS[kind], {"LAWD_CD": lawd, "DEAL_YMD": ym, "pageNo": 1, "numOfRows": 2000})
-    text = await asyncio.to_thread(_fetch, url)
-    deals = [d for d in (normalize_deal(r, kind) for r in _parse_rent_xml(text)) if d]
+    raw: list[dict[str, Any]] = []
+    for page in range(1, MAX_PAGES + 1):
+        url = _url(RENT_APIS[kind], {"LAWD_CD": lawd, "DEAL_YMD": ym, "pageNo": page, "numOfRows": PAGE_ROWS})
+        rows, total = _parse_rent_xml(await asyncio.to_thread(_fetch, url))
+        raw += rows
+        if not rows or total is None or len(raw) >= total:
+            break
+    deals = [d for d in (normalize_deal(r, kind) for r in raw) if d]
     _rent_cache[ck] = (time.time(), deals)
     return deals
