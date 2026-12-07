@@ -95,8 +95,9 @@ async def get_room(
 
 @mcp.tool()
 async def precheck_contract(
-    room_id: Annotated[str | None, Field(description="점검할 매물 번호(있으면 가격을 자동으로 채움)")] = None,
-    address: Annotated[str | None, Field(description="계약할 집의 지번 또는 도로명 주소. 예: '서울 마포구 노고산동 31-12'. 있으면 건축물대장을 자동 조회")] = None,
+    room_id: Annotated[str | None, Field(description="점검할 매물 번호. 있으면 가격을 채우고, 매물 위치로 집 주소를 찾아 건축물대장까지 자동 조회")] = None,
+    address: Annotated[str | None, Field(description="계약할 집의 지번 또는 도로명 주소. 예: '서울 마포구 노고산동 31-12'. "
+                                                      "매물 번호가 있으면 비워도 된다(사용자가 다른 주소를 말했을 때만 넣기). 있으면 건축물대장을 자동 조회")] = None,
     deposit_manwon: Annotated[int | None, Field(description="보증금(만원). room_id가 없으면 필수")] = None,
     monthly_rent_manwon: Annotated[int | None, Field(description="월세(만원)")] = None,
     region: Annotated[str, Field(description="'서울' / '과밀억제권역' / '광역시' / '그 밖의 지역'")] = "서울",
@@ -124,6 +125,14 @@ async def precheck_contract(
     if room is None and deposit_manwon is None:
         return {"ok": False, "error": "need_deposit", "display_text": "보증금 금액이나 매물 번호를 알려 주세요."}
     building, building_note = None, None
+    found = None   # 매물 위치로 찾은 집 주소
+    if not address and room is not None and kakao.enabled():
+        try:
+            found = await kakao.coord2address(room.lat, room.lng)
+        except Exception:  # noqa: BLE001
+            found = None
+        if found:
+            address = found["jibun"]
     if address:
         building, building_note = await _lookup_building(address)
         if building and building_use is None:
@@ -135,6 +144,9 @@ async def precheck_contract(
         mortgage_set_date=mortgage_set_date, senior_deposits=senior_deposits_manwon,
         estimated_value=estimated_value_manwon, building_use=building_use, illegal_building=illegal_building,
         tax_arrears_checked=tax_arrears_checked, broker_checked=broker_checked)
+    if found:
+        result["address"] = {"jibun": found["jibun"], "road": found["road"], "from": "room_location"}
+        result["display_text"] += "\n- 집 주소: " + found["jibun"] + (f"({found['road']})" if found.get("road") else "")
     if building:
         info = (f"건축물대장({building.get('address')}): 주용도 {building.get('main_purpose') or '?'}"
                 + (f"({building['etc_purpose']})" if building.get("etc_purpose") else "")
@@ -146,6 +158,8 @@ async def precheck_contract(
         result["display_text"] += "\n- " + info
     elif building_note:
         result["display_text"] += "\n- " + building_note
+    if found:
+        result["display_text"] += "\n- 계약서와 등기부등본에 이 주소가 그대로 적혀 있는지 확인하고 진행하세요."
     # 부모님께 보낼 카드 링크: 같은 점검 값을 주소에 담는다(정확한 주소는 빼고 건축물대장 용도만)
     from zipfit import share
     link = share.card_url({

@@ -45,6 +45,7 @@ WALK = "/v2/routing/walk"
 TRANSIT = "/v2/routing/publictraffic"
 ADDRESS = "/v2/local/search/address.json"
 KEYWORD = "/v2/local/search/keyword.json"
+COORD2ADDRESS = "/v2/local/geo/coord2address.json"
 
 
 def route_params(start: tuple[float, float], end: tuple[float, float]) -> dict[str, Any]:
@@ -72,6 +73,19 @@ def parse_address(d: dict[str, Any]) -> dict | None:
     return {"address_name": a.get("address_name") or doc.get("address_name"), "b_code": a["b_code"],
             "main_no": a.get("main_address_no") or "0", "sub_no": a.get("sub_address_no") or "0",
             "mountain": a.get("mountain_yn") == "Y", "lat": float(doc["y"]), "lng": float(doc["x"])}
+
+
+def parse_coord2address(d: dict[str, Any]) -> dict | None:
+    """좌표 → 주소 응답: {documents: [{address: {address_name, ...}, road_address: {address_name, building_name} | null}]}."""
+    docs = d.get("documents") or []
+    if not docs:
+        return None
+    a = docs[0].get("address") or {}
+    ra = docs[0].get("road_address") or {}
+    if not a.get("address_name"):
+        return None
+    return {"jibun": a["address_name"], "road": ra.get("address_name") or None,
+            "building_name": (ra.get("building_name") or "").strip() or None}
 
 
 def parse_walk(d: dict[str, Any]) -> dict | None:
@@ -105,6 +119,11 @@ async def keyword(query: str, x: float = 126.9369, y: float = 37.5552) -> dict |
 async def address(query: str) -> dict | None:
     """주소로 좌표 변환 → 지번 주소 정보(b_code 10자리, 본번·부번, 산 여부)."""
     return parse_address(await get(ADDRESS, {"query": query, "size": 1}))
+
+
+async def coord2address(lat: float, lng: float) -> dict | None:
+    """좌표 → 지번·도로명 주소 {jibun, road, building_name}."""
+    return parse_coord2address(await get(COORD2ADDRESS, {"x": lng, "y": lat}))
 
 
 async def walk(start: tuple[float, float], end: tuple[float, float]) -> dict | None:

@@ -281,3 +281,46 @@ def test_building_title_is_cached_and_busy_message(monkeypatch):
     building, note = run(server._lookup_building("서울 마포구 노고산동 31-12"))
     assert building is None and "잠시 응답하지 않아" in note and "Error" not in note
     public_data._building_cache.clear()
+
+
+KAKAO_DOC_COORD2ADDRESS = {"meta": {"total_count": 1}, "documents": [{
+    "road_address": {"address_name": "서울특별시 마포구 서강로11길 7", "region_1depth_name": "서울", "road_name": "서강로11길",
+                     "underground_yn": "N", "main_building_no": "7", "sub_building_no": "", "building_name": "", "zone_no": "04066"},
+    "address": {"address_name": "서울 마포구 창전동 2-38", "region_1depth_name": "서울", "region_2depth_name": "마포구",
+                "region_3depth_name": "창전동", "mountain_yn": "N", "main_address_no": "2", "sub_address_no": "38"}}]}
+
+
+def test_precheck_finds_address_from_room_location(monkeypatch):
+    """매물 번호만 주면 매물 위치(좌표)로 주소를 찾아 건축물대장까지 조회한다. 사용자가 주소를 주면 그 주소를 쓴다."""
+    import server
+    assert kakao.parse_coord2address(KAKAO_DOC_COORD2ADDRESS) == {
+        "jibun": "서울 마포구 창전동 2-38", "road": "서울특별시 마포구 서강로11길 7", "building_name": None}
+    assert kakao.parse_coord2address({"documents": []}) is None
+    monkeypatch.setenv("KAKAO_REST_API_KEY", "k")
+    monkeypatch.setenv("DATA_GO_KR_KEY", "k")
+    monkeypatch.setattr(server, "store", RoomStore(api_url="http://invalid.local/api/rooms", snapshot=FIX))
+    asked = []
+
+    async def fake_get(path, params):
+        asked.append((path, params.get("query")))
+        if path == kakao.COORD2ADDRESS:
+            return KAKAO_DOC_COORD2ADDRESS
+        return {"documents": [{"address_name": params["query"], "x": "126.93", "y": "37.55", "address": {
+            "address_name": params["query"], "b_code": "1144012000", "main_address_no": "2", "sub_address_no": "38", "mountain_yn": "N"}}]}
+
+    async def fake_building(b_code, main_no, sub_no, mountain):
+        return {"address": "서울특별시 마포구 창전동 2-38번지", "main_purpose": "단독주택", "etc_purpose": "다가구주택",
+                "families": 9, "use_approval": "1996-05-31"}
+    monkeypatch.setattr(kakao, "get", fake_get)
+    monkeypatch.setattr(public_data, "building_title", fake_building)
+    r = run(server.precheck_contract(room_id="L001"))
+    t = r["display_text"]
+    assert r["address"] == {"jibun": "서울 마포구 창전동 2-38", "road": "서울특별시 마포구 서강로11길 7", "from": "room_location"}
+    assert "- 집 주소: 서울 마포구 창전동 2-38(서울특별시 마포구 서강로11길 7)" in t
+    assert "주용도 단독주택(다가구주택), 가구 9, 사용승인 1996-05-31" in t and "추정" not in t
+    assert t.endswith("계약서와 등기부등본에 이 주소가 그대로 적혀 있는지 확인하고 진행하세요.")
+    assert asked[0][0] == kakao.COORD2ADDRESS and asked[1] == (kakao.ADDRESS, "서울 마포구 창전동 2-38")
+    asked.clear()
+    r2 = run(server.precheck_contract(room_id="L001", address="서울 마포구 노고산동 31-12"))
+    assert "address" not in r2 and kakao.COORD2ADDRESS not in [a[0] for a in asked]   # 사용자가 준 주소가 우선
+    assert "집 주소:" not in r2["display_text"]
