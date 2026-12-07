@@ -157,3 +157,18 @@ def test_precheck_shows_amount_used():
     same = precheck.precheck(room=l001, deposit=None, monthly_rent=None, **kw)   # 매물 가격 그대로면 예전과 같음
     assert same["display_text"].splitlines()[1] == f"{l001.title} (L001) · {l001.price_text}"
     assert "알려 주신 금액" not in same["display_text"]
+
+
+def test_web_app_api_and_page(monkeypatch):
+    from zipfit import webapp
+    rooms = run(store().all())
+    pins = webapp.api_rooms(rooms, None)["pins"]
+    assert [p["id"] for p in pins] == sorted(r.id for r in rooms)
+    assert {"id", "lat", "lng", "deal", "deposit", "rent", "dong", "monthly_fixed"} <= set(pins[0])
+    got = webapp.api_rooms(rooms, "l001, NOPE")["rooms"]
+    assert got[0]["ok"] and got[0]["매물ID"] == "L001" and got[1] == {"ok": False, "매물ID": "NOPE"}
+    monkeypatch.setenv("KAKAO_JS_KEY", 'k"</script>')
+    html = webapp.app_html()
+    assert "__CONFIG__" not in html and "</script>\"" not in html and '"kakaoKey": "k\\"\\u003c/script>"' in html
+    monkeypatch.delenv("KAKAO_JS_KEY")
+    assert '"kakaoKey": ""' in webapp.app_html()

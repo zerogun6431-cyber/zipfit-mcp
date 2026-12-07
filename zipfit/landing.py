@@ -76,9 +76,9 @@ LANDING_HTML = """<!doctype html>
   <div class="info">
     <div>MCP 주소(Streamable HTTP): <code id="mcpurl">/mcp</code></div>
     <div>상태 확인: <a href="/healthz">/healthz</a></div>
-    <div>지도로 보기: <a href="https://zipfit-sigma.vercel.app/app" target="_blank" rel="noopener">집핏 웹 데모</a></div>
+    <div>지도로 보기: <a href="/app">집핏 지도</a></div>
   </div>
-  <footer>매물 정보는 집핏 웹 데모 데이터 기준이에요. 이동 시간은 카카오맵이 연결되면 실제 경로, 아니면 직선거리 추정이에요. 계약 점검 결과는 법률 자문이 아니라 점검표예요.</footer>
+  <footer>매물 정보는 집핏 데이터 기준이에요. 이동 시간은 카카오맵이 연결되면 실제 경로, 아니면 직선거리 추정이에요. 계약 점검 결과는 법률 자문이 아니라 점검표예요.</footer>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);

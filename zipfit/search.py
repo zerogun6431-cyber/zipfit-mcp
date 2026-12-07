@@ -16,7 +16,7 @@ from . import kakao
 from .places import Place, commute, haversine_km, resolve
 from .rooms import FACILITY_KINDS, Room, RoomStore
 
-WEB_APP_URL = os.environ.get("ZIPFIT_WEB_URL", "https://zipfit-sigma.vercel.app/app")
+WEB_APP_URL = os.environ.get("ZIPFIT_WEB_URL", "https://zipfit-mcp.vercel.app/app")
 KEY_OPTIONS = ["에어컨", "냉장고", "세탁기", "침대", "책상", "옷장", "인덕션", "가스레인지", "전자레인지"]
 DEFAULT_FACILITIES = ["편의점", "지하철역", "버스정류장"]
 STALE_DAYS = 30

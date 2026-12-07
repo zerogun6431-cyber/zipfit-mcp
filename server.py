@@ -5,7 +5,8 @@
 
 환경 변수(모두 선택)
   ROOMS_API_URL       매물 API (기본: 집핏 웹 데모 /api/rooms)
-  ZIPFIT_WEB_URL      지도 링크를 만들 웹 주소 (기본: https://zipfit-sigma.vercel.app/app)
+  ZIPFIT_WEB_URL      지도 링크를 만들 웹 주소 (기본: https://zipfit-mcp.vercel.app/app)
+  KAKAO_JS_KEY        /app 지도용 카카오맵 JavaScript 키 (카카오 디벨로퍼스 > 플랫폼 > Web에 도메인 등록 필요)
   KAKAO_REST_API_KEY  카카오맵: 실제 도보·대중교통 시간, 장소·주소 검색 (시크릿)
   DATA_GO_KR_KEY      공공데이터포털 일반 인증키(Decoding): 건축물대장, 전월세 실거래가 (시크릿)
   PUBLIC_BASE_URL     이 서버의 공개 주소. 있으면 일정 .ics 링크를 만든다
@@ -271,6 +272,23 @@ async def healthz(request: Request) -> JSONResponse:
     return JSONResponse(body)
 
 
+@mcp.custom_route("/app", methods=["GET"])
+async def web_app(request: Request) -> HTMLResponse:
+    from zipfit.webapp import app_html
+    return HTMLResponse(app_html())
+
+
+@mcp.custom_route("/api/rooms", methods=["GET"])
+async def api_rooms(request: Request) -> JSONResponse:
+    from zipfit.webapp import api_rooms as build
+    try:
+        rooms = await store.all()
+    except RoomsUnavailable as e:
+        return JSONResponse({"error": str(e)}, status_code=503)
+    return JSONResponse(build(rooms, request.query_params.get("ids")),
+                        headers={"Cache-Control": "public, max-age=300"})
+
+
 @mcp.custom_route("/", methods=["GET"])
 async def landing(request: Request) -> HTMLResponse:
     from zipfit.landing import LANDING_HTML
@@ -312,6 +330,8 @@ def build_app():
             Route("/mcp/", make_endpoint(mcp), methods=["GET", "POST", "DELETE"]),
             Route("/healthz", healthz, methods=["GET"]),
             Route("/ics", ics, methods=["GET"]),
+            Route("/app", web_app, methods=["GET"]),
+            Route("/api/rooms", api_rooms, methods=["GET"]),
             Route("/", landing, methods=["GET"]),
         ])
     else:
