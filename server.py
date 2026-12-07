@@ -275,7 +275,11 @@ async def healthz(request: Request) -> JSONResponse:
 @mcp.custom_route("/app", methods=["GET"])
 async def web_app(request: Request) -> HTMLResponse:
     from zipfit.webapp import app_html
-    return HTMLResponse(app_html())
+    try:
+        dongs = sorted({r.dong for r in await store.all()})
+    except RoomsUnavailable:
+        dongs = []
+    return HTMLResponse(app_html(dongs))
 
 
 @mcp.custom_route("/api/rooms", methods=["GET"])

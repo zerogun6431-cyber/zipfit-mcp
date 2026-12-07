@@ -12,7 +12,8 @@ Be My Agent 빌더 Agent '집핏 ZipFit' (slug zipfit, 변경 불가)
         │ MCP 도구 노드(도구 모드) → 외부 MCP '집핏 도구 Vercel'
         ▼
 이 저장소의 MCP 서버 — https://zipfit-mcp.vercel.app/mcp  (main에 push하면 Vercel이 자동 재배포)
-  ├─ 매물: 집핏 웹 데모 공개 API https://zipfit-sigma.vercel.app/api/rooms (250개, 상세는 ?ids= 10개씩)
+  ├─ 매물: data/rooms.json 494개 (매물 DB 엑셀 → tools/convert_db.py, 번호 = 엑셀 행 순서 L001~L494)
+  ├─ 웹: /app 지도(KAKAO_JS_KEY)·매물 카드·채팅(간단 모드, 도구 직접 호출), /api/rooms 매물 API
   ├─ 카카오맵 REST (KAKAO_REST_API_KEY): 도보·대중교통 실제 경로, 키워드·주소 검색
   ├─ 공공데이터포털 (DATA_GO_KR_KEY): 건축HUB 건축물대장, 전월세 실거래(연립다세대·단독다가구·오피스텔)
   └─ 규칙·제도 표: 코드에 내장(최우선변제 표, 특약, 일정 규칙, 청년월세·주거안정장학금)
@@ -30,6 +31,9 @@ Be My Agent 빌더 Agent '집핏 ZipFit' (slug zipfit, 변경 불가)
 
 - `zipfit/simple_mcp.py`: Vercel(서버리스)용 무상태 JSON-RPC 처리기. `VERCEL` 또는 `ZIPFIT_SIMPLE_MCP` 환경 변수가 있으면 사용, 아니면 공식 SDK의 streamable HTTP.
 - `zipfit/landing.py`: 첫 화면(/) 소개·상태·방 찾기 체험 페이지.
+- `zipfit/webapp.py`: /app 지도 웹과 /api/rooms. 예전 웹 데모(zipfit-sigma.vercel.app)를 대신한다.
+- `zipfit/diagnose.py`: `/healthz?check=1` 키 연결 점검(실제 API를 한 번씩 호출, 30초에 1회).
+- `tools/convert_db.py`: 매물 DB 엑셀 → data/rooms.json. 출처 링크·출처 ID·중개사 이름·전화번호·주소는 옮기지 않는다. 엑셀 원본은 커밋 금지(.gitignore).
 - `Dockerfile`: 빌더 자체 호스팅용(MCP Server 'zipfit-tools', 릴리즈 1.0.0 운영자 검수 중). 지금은 Vercel 외부 연결을 쓴다.
 - `kakao_relay/`: 카카오톡 오픈빌더 스킬 ↔ 빌더 운영 엔드포인트 중계 서버(이전 버전에서 가져옴, 아직 배포 안 함).
 
@@ -47,13 +51,13 @@ ROOMS_SNAPSHOT=tests/fixture_rooms.json ZIPFIT_SIMPLE_MCP=1 python server.py   #
 - 카카오맵 API 응답은 저장·캐시 금지(정책). 요청마다 실시간 조회 후 버린다. 공공데이터 실거래는 12시간 메모리 캐시 가능.
 - 제도·법 수치(청년월세, 최우선변제, 전월세 신고 기준)는 표에 모여 있다. 바꿀 땐 공식 출처로 확인하고 `AS_OF`를 갱신.
 - API 키를 코드·커밋·로그에 넣지 않는다. Vercel 환경 변수로만.
-- 직방 등 외부 사이트를 크롤링하지 않는다(약관 위반 위험). 매물은 집핏 웹 데모 API 또는 `data/rooms.json` 스냅샷.
+- 직방 등 외부 사이트를 크롤링하지 않는다(약관 위반 위험). 매물은 `data/rooms.json` 스냅샷.
 - main에 push하면 바로 실서비스(빌더가 쓰는 주소)에 반영된다. 테스트 통과 후 push.
 - 도구 이름·인자를 바꾸면 빌더의 MCP 도구 노드 도구 목록을 새로고침해야 한다(빌더 편집기에서 MCP 도구 노드의 도구 모드를 껐다 켜거나, 사용자에게 요청).
 
 ## 남은 일 (우선순위 순)
 1. **키 연결 검증**: Vercel에 `KAKAO_REST_API_KEY`, `DATA_GO_KR_KEY`(공공데이터포털 일반 인증키 Decoding)가 들어가면 `/healthz`의 integrations가 true인지, 실제 응답 형식이 코드 파싱과 맞는지 확인하고 고친다.
-   - 카카오: `/v2/routing/walk`(route.properties.totalTime 초), `/v2/routing/publictraffic`(routes[].properties.totalTime·transfers·fare.value), `/v2/local/search/address.json`(documents[].address.b_code 등)
+   - 카카오: 2026-12-07 실제 REST 키로 4종 모두 호출·파싱 확인 완료(Vercel에 키만 넣으면 됨). `/v2/routing/walk`(route.properties.totalTime 초), `/v2/routing/publictraffic`(routes[].properties.totalTime·transfers·fare.value), `/v2/local/search/address.json`(documents[].address.b_code 등)
    - 공공데이터: `BldRgstHubService/getBrTitleInfo`(_type=json), `RTMSDataSvcRHRent|SHRent|OffiRent`(XML, 필드명 deposit/monthlyRent/excluUseAr|totalFloorAr/umdNm)
 2. **빌더 Playground 시나리오 재확인**: 연세대 추천(실제 경로 시간 표시) → "L021 가격 괜찮아?"(시세 비교) → 주소 넣은 계약 전 점검 → 특약·일정. Playground는 실행마다 기억이 없음.
 3. **빌더 Agent 릴리즈 생성**(운영자 보안 검수, 기간 미정·알림 없음) → 검수 완료 후 '배포하기' → 운영 엔드포인트 `https://zipfit.agent.be-myagent.ai/agent/v1/run`에 X-Session-Id로 이어지는 대화 확인. 마감 전에 여유 있게.

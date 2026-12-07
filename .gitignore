@@ -1,3 +1,5 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+# 매물 DB 원본(출처 링크·중개사 연락처 포함)은 저장소에 올리지 않는다. tools/convert_db.py로 data/rooms.json만 만든다
+*.xlsx

@@ -172,3 +172,27 @@ def test_web_app_api_and_page(monkeypatch):
     assert "__CONFIG__" not in html and "</script>\"" not in html and '"kakaoKey": "k\\"\\u003c/script>"' in html
     monkeypatch.delenv("KAKAO_JS_KEY")
     assert '"kakaoKey": ""' in webapp.app_html()
+
+
+def test_convert_db_row_and_snapshot_has_no_private_fields():
+    import json as _json
+    from tools.convert_db import convert_row
+    row = {"매물번호": "123", "직방 링크": "https://example.com/items/123", "중개사무소": "가나공인중개사", "대표번호": "02-000-0000",
+           "거래유형": "전세", "보증금(만원)": "10000", "월세(만원)": "0", "관리비(만원)": "8", "월 고정비(만원)": "8",
+           "구": "서대문구", "동": "창천동", "구조": "오픈형 원룸", "전용면적(m²)": "20", "평수": "6", "층": "1층", "건물 층수": "5",
+           "반지하": "N", "옥탑": "N", "주차": "N", "입주 가능": "즉시", "위도": "37.56", "경도": "126.93",
+           "옵션": "에어컨, 냉장고", "인근 전철역": "신촌역(2호선)", "편의점(도보 분)": "2", "신촌역 직선거리(m)": "675",
+           "등록일(추정)": "2026-11-30 00:00:00", "collected_date": "2026-12-06", "road_address": "서울 어딘가 1"}
+    r = convert_row(152, row)
+    assert r["매물ID"] == "L152" and r["가격"] == "전세 10,000 / 관리비 8 (만원)" and r["층"] == "1층/5층"
+    assert r["면적"] == "20㎡(6평)" and r["옵션"] == ["에어컨", "냉장고"] and r["등록일"] == "2026-11-30"
+    text = _json.dumps(r, ensure_ascii=False)
+    assert "example.com" not in text and "가나공인" not in text and "02-000" not in text and "어딘가" not in text
+    from zipfit.rooms import parse_price
+    assert parse_price(r["가격"]) == ("전세", 10000, 0, 8)
+    snap = ROOT / "data" / "rooms.json"
+    if snap.exists():
+        s = snap.read_text(encoding="utf-8")
+        assert "zigbang" not in s and "직방" not in s and "중개사무소" not in s
+        ids = [x["매물ID"] for x in _json.loads(s)["rooms"]]
+        assert ids == sorted(ids) and len(ids) == len(set(ids))
