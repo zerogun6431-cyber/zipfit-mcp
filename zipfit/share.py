@@ -102,6 +102,9 @@ def card_html(result: dict[str, Any], args: dict[str, Any]) -> str:
                      f'<b>{e(f.get("item"))}</b> {e(f.get("text"))}</li>' for f in items)
     protect = (result.get("small_tenant") or {}).get("text")
     srows = "".join(f"<li>{e(s)}</li>" for s in steps)
+    from .webapp import KAKAO_SDK_VERSION, js_key
+    share_cfg = json.dumps({"kakaoKey": js_key(), "sdk": KAKAO_SDK_VERSION, "text": kakao_summary(result), "url": card_url(args)},
+                           ensure_ascii=False).replace("<", "\\u003c")
     return f"""<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{e(title)}</title>
@@ -127,7 +130,12 @@ def card_html(result: dict[str, Any], args: dict[str, Any]) -> str:
  ol li::before {{ content:counter(n); position:absolute; left:0; top:8px; width:20px; height:20px; border-radius:50%; background:var(--accent);
                  color:#fff; font-size:12px; font-weight:700; display:flex; align-items:center; justify-content:center; }}
  .protect {{ font-size:14px; }}
- a.btn {{ display:block; text-align:center; background:var(--accent); color:#fff; text-decoration:none; font-weight:700; border-radius:12px; padding:12px; }}
+ a.btn, button.kakao {{ display:block; width:100%; text-align:center; text-decoration:none; font-weight:700; border-radius:12px; padding:12px;
+                       font-size:15px; font-family:inherit; border:0; cursor:pointer; }}
+ a.btn {{ background:#fff; color:var(--accent); border:1px solid var(--accent); margin-top:8px; }}
+ button.kakao {{ background:#fee500; color:#191919; }}
+ #toast {{ position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#1b1f2a; color:#fff; font-size:14px;
+          padding:10px 14px; border-radius:10px; display:none; max-width:90%; }}
  .foot {{ font-size:12px; color:var(--sub); margin-top:12px; }}
 </style></head>
 <body><main>
@@ -137,9 +145,34 @@ def card_html(result: dict[str, Any], args: dict[str, Any]) -> str:
  <div class="box"><h2>점검 항목</h2><ul>{fitems}</ul></div>
  {f'<div class="box"><h2>보증금 보호</h2><div class="protect">{e(protect)}</div></div>' if protect else ''}
  {f'<div class="box"><h2>송금 전 꼭 확인해 주세요</h2><ol>{srows}</ol></div>' if srows else ''}
+ <button class="kakao" id="share" type="button">카톡으로 보내기</button>
  <a class="btn" href="{e(app_link)}">매물 지도에서 보기</a>
  <div class="foot">집핏 점검표 결과이며 법률 자문이 아니에요. 등기부등본·건축물대장은 계약 전에 직접 확인해 주세요.</div>
-</main></body></html>"""
+</main><div id="toast"></div>
+<script>
+const CFG = {share_cfg};
+function toast(t) {{ const el = document.getElementById("toast"); el.textContent = t; el.style.display = "block";
+  clearTimeout(toast.t); toast.t = setTimeout(() => el.style.display = "none", 2600); }}
+async function copy(text) {{
+  try {{ await navigator.clipboard.writeText(text); return true; }}
+  catch (e) {{ const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select();
+              const ok = document.execCommand("copy"); ta.remove(); return ok; }}
+}}
+if (CFG.kakaoKey) {{
+  const sc = document.createElement("script");
+  sc.src = "https://t1.kakaocdn.net/kakao_js_sdk/" + CFG.sdk + "/kakao.min.js";
+  sc.onload = () => {{ try {{ if (window.Kakao && !Kakao.isInitialized()) Kakao.init(CFG.kakaoKey); }} catch (e) {{}} }};
+  document.head.appendChild(sc);
+}}
+document.getElementById("share").onclick = async () => {{
+  const text = CFG.text.length > 200 ? CFG.text.slice(0, 199) + "…" : CFG.text;  // 카톡 텍스트 템플릿은 200자까지
+  if (window.Kakao && Kakao.isInitialized && Kakao.isInitialized()) {{
+    try {{ Kakao.Share.sendDefault({{ objectType: "text", text, link: {{ mobileWebUrl: CFG.url, webUrl: CFG.url }}, buttonTitle: "확인 카드 보기" }}); return; }} catch (e) {{}}
+  }}
+  if (navigator.share) {{ try {{ await navigator.share({{ title: "집핏 부모님 확인 카드", text, url: CFG.url }}); return; }} catch (e) {{ if (e.name === "AbortError") return; }} }}
+  toast(await copy(text + "\\n" + CFG.url) ? "보낼 내용을 복사했어요. 카톡에 붙여 넣어 보내세요." : "복사하지 못했어요.");
+}};
+</script></body></html>"""
 
 
 def error_html(msg: str) -> str:

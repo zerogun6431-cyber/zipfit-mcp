@@ -224,3 +224,8 @@ def test_parent_card_link_roundtrip_and_page(monkeypatch):
     page = share.card_html(r, back)
     assert "부모님 확인 카드" in page and r["verdict"] in page and "og:title" in page
     assert "<b>다가구</b>" not in page and "/app?ids=L001" in page
+    # 카톡으로 보내기 버튼: 같은 카드 주소·요약을 담고, 설정 JSON 안의 '<'는 이스케이프
+    assert 'id="share"' in page and "카톡으로 보내기" in page and share.card_url(back) in page
+    monkeypatch.setenv("KAKAO_JS_KEY", "js</script>key")
+    page2 = share.card_html(r, back)
+    assert "js</script>key" not in page2 and "js\\u003c/script>key" in page2 and "\"sdk\": \"2.8.5\"" in page2 and "kakao_js_sdk/" in page2
