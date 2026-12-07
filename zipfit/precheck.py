@@ -164,7 +164,11 @@ def precheck(*, room: Room | None, deposit: int | None, monthly_rent: int | None
     ]
 
     room_line = None
-    if room is not None:
+    # 매물 번호와 함께 다른 금액을 받으면 그 금액으로 계산하므로, 첫 줄도 계산에 쓴 금액으로 보여 준다
+    overridden = room is not None and (deposit != room.deposit or (monthly_rent or 0) != room.rent)
+    if room is not None and overridden:
+        room_line = f"{room.title} ({room.id}) · 보증금 {money(deposit)} / 월세 {money(monthly_rent or 0)}"
+    elif room is not None:
         room_line = f"{room.title} ({room.id}) · {room.price_text}"
     elif monthly_rent is not None:
         room_line = f"보증금 {money(deposit)} / 월세 {money(monthly_rent)}"
@@ -172,6 +176,8 @@ def precheck(*, room: Room | None, deposit: int | None, monthly_rent: int | None
     lines = [f"계약 전 점검 결과: {verdict}"]
     if room_line:
         lines.append(room_line)
+    if overridden:
+        lines.append(f"- 매물에 올라온 가격({room.price_text})과 다른, 알려 주신 금액으로 점검했어요.")
     for f in reds + yellows[:4] + greens[:2]:
         lines.append(f"- [{f['level']}] {f['item']}: {f['text']}")
     if len(yellows) > 4:
@@ -184,7 +190,8 @@ def precheck(*, room: Room | None, deposit: int | None, monthly_rent: int | None
     if room_line:
         parent.append(f"방: {room_line}")
     if room is not None:
-        parent.append(f"한 달 고정비: {money(room.monthly_fixed)}" + (" (전기·가스 별도)" if room.maint is not None else " + 관리비(미확인)"))
+        fixed = (monthly_rent or 0) + (room.maint or 0) if overridden else room.monthly_fixed
+        parent.append(f"한 달 고정비: {money(fixed)}" + (" (전기·가스 별도)" if room.maint is not None else " + 관리비(미확인)"))
     parent.append(f"보증금: {money(deposit)}")
     parent.append(f"안전 판정: {verdict}")
     for f in (reds + yellows + greens)[:3]:

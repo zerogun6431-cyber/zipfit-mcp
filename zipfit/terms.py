@@ -8,6 +8,15 @@ from __future__ import annotations
 from typing import Any
 
 
+def eul(word: str) -> str:
+    """끝 글자 받침에 맞춰 목적격 조사를 붙인다: '도배' → '도배를', '곰팡이 제거' → '곰팡이 제거를', '전기' → '전기를'.
+    끝이 한글이 아니면(○○ 등) '을(를)'."""
+    last = word.rstrip()[-1:] if word.strip() else ""
+    if not ("가" <= last <= "힣"):
+        return f"{word}을(를)"
+    return f"{word}{'을' if (ord(last) - 0xAC00) % 28 else '를'}"
+
+
 def special_terms(*, has_mortgage: bool, early_leave_possible: bool, short_term_months: int | None,
                   move_in_date: str | None, repairs: list[str] | None, options: list[str] | None,
                   maintenance_items: str | None, maintenance_fee: int | None, parent_pays_deposit: bool,
@@ -30,14 +39,14 @@ def special_terms(*, has_mortgage: bool, early_leave_possible: bool, short_term_
     add("옵션 수리", f"계약 당시 있는 옵션({opt})이 자연스럽게 낡거나 고장 나면 임대인이 수리하거나 교체한다. "
         "임차인의 잘못으로 망가진 경우만 임차인이 부담한다.")
     if repairs:
-        add("입주 전 수리", f"임대인은 입주일 전까지 {', '.join(repairs)}을(를) 마친다. 마치지 못하면 임차인은 입주일을 미루거나 "
+        add("입주 전 수리", f"임대인은 입주일 전까지 {eul(', '.join(repairs))} 마친다. 마치지 못하면 임차인은 입주일을 미루거나 "
             "수리비를 월세에서 뺄 수 있다.")
     add("입주 상태 기록", "입주일에 양측은 집 상태(벽지·바닥·옵션)를 사진으로 남기고, 퇴실 때 원상복구는 이 사진을 기준으로 한다. "
         "자연스럽게 낡은 부분은 원상복구 대상이 아니다.")
     if maintenance_items or maintenance_fee is not None:
         fee = f"월 {maintenance_fee}만원" if maintenance_fee is not None else "관리비"
         inc = maintenance_items or "○○, ○○"
-        add("관리비", f"관리비는 {fee}이며 {inc}을(를) 포함한다. 관리비를 올릴 때는 1개월 전에 알리고 내역을 보여 준다.")
+        add("관리비", f"관리비는 {fee}이며 {eul(inc)} 포함한다. 관리비를 올릴 때는 1개월 전에 알리고 내역을 보여 준다.")
     if early_leave_possible:
         add("중도 퇴실", "임차인이 계약 기간 중 나가야 하면 1개월 전에 알리고, 새 임차인이 계약하면 그 날 보증금을 돌려준다. "
             "이때 새 임차인 중개보수는 ○○(임대인/임차인)이 부담한다.")

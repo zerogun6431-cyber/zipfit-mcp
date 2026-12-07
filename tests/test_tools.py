@@ -130,3 +130,30 @@ def test_duplicate_listing_shown_once():
 def test_money_format():
     from zipfit.search import money
     assert money(500) == "500만원" and money(12000) == "1억 2,000만원" and money(90000) == "9억원"
+
+
+def test_object_particle():
+    assert terms.eul("수도") == "수도를" and terms.eul("도배") == "도배를"
+    assert terms.eul("곰팡이 제거") == "곰팡이 제거를" and terms.eul("인터넷") == "인터넷을"
+    assert terms.eul("○○, ○○") == "○○, ○○을(를)"
+    t = terms.special_terms(has_mortgage=False, early_leave_possible=False, short_term_months=None, move_in_date=None,
+                            repairs=["도배", "곰팡이 제거"], options=None, maintenance_items="일반(공용) 관리비, 수도",
+                            maintenance_fee=3, parent_pays_deposit=False, loan_planned=False,
+                            illegal_or_neighborhood_use=False, pets=False)
+    assert "을(를)" not in t["display_text"]
+    assert "수도를 포함한다" in t["display_text"] and "곰팡이 제거를 마친다" in t["display_text"]
+
+
+def test_precheck_shows_amount_used():
+    l001 = [x for x in run(store().all()) if x.id == "L001"][0]   # 보증금 500 / 월세 50 / 관리비 10
+    kw = dict(region="서울", owner_matches_landlord=True, trust_registered=False, seizure_or_auction=False,
+              mortgage_max_claim=0, mortgage_set_date=None, senior_deposits=0, estimated_value=None,
+              building_use=None, illegal_building=None, tax_arrears_checked=None, broker_checked=None)
+    r = precheck.precheck(room=l001, deposit=1000, monthly_rent=55, **kw)
+    first = r["display_text"].splitlines()[1]
+    assert "보증금 1,000만원 / 월세 55만원" in first and "L001" in first
+    assert "알려 주신 금액으로 점검" in r["display_text"]
+    assert "한 달 고정비: 65만원" in r["parent_card"] and "보증금: 1,000만원" in r["parent_card"]
+    same = precheck.precheck(room=l001, deposit=None, monthly_rent=None, **kw)   # 매물 가격 그대로면 예전과 같음
+    assert same["display_text"].splitlines()[1] == f"{l001.title} (L001) · {l001.price_text}"
+    assert "알려 주신 금액" not in same["display_text"]
