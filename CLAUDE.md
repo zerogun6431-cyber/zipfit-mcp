@@ -67,8 +67,9 @@ ROOMS_SNAPSHOT=tests/fixture_rooms.json ZIPFIT_SIMPLE_MCP=1 python server.py   #
 3. **MCP를 빌더 MCP Server로 전환**(최우선): 리소스 → MCP Server → Git 저장소(main, Dockerfile, 포트 8000), 시크릿 `KAKAO_REST_API_KEY`·`DATA_GO_KR_KEY`, 환경 변수 `PUBLIC_BASE_URL=https://zipfit-mcp.vercel.app`(부모님 카드 링크) → 릴리즈·검수 → 에이전트 MCP 도구 카드를 이 서버로 바꾸고 도구 목록 새로고침.
    바깥 API(카카오·공공데이터)가 막혀 있으면 1분씩 건너뛰고 추정값으로 답한다(kakao._down_until, public_data.Unreachable).
    - 진행(2026-12-07): 빌더 워크스페이스 'agent'의 MCP Server '집핏 ZipFit 도구'(slug `zipfit-tools`, Git 소스 빌드)에 환경 변수·시크릿 저장. 릴리즈 1.0.0은 첫 커밋 0fbbc93(도구 6개, 매물 웹 API)이라 쓰지 않음.
-     main 1266062로 릴리즈 **1.1.0** 생성(1 vCPU·2GB×1) → 검수 중. 남은 것: 검수 통과 → '배포하기' → 에이전트 MCP 도구 노드를 '집핏 도구 Vercel'(외부 연결)에서 `zipfit-tools`로 바꾸고 도구 7개 확인.
-   - 빌더 화면 메모: 릴리즈 생성 화면의 추가 옵션(환경 변수·시크릿)은 서버 설정을 자동으로 채우지 않는다 → 릴리즈마다 다시 입력해야 릴리즈 상세 '설정'에 들어간다. 시크릿 값은 사람이 입력. 실행 이미지 취약점 검사에서 Critical이 1건이라도 있으면 통과 못 함(1.0.0: Critical 0·High 59, python:3.13-slim).
+     main 1266062로 릴리즈 **1.1.0**(도구 7개), main cb449a6로 **1.2.0**(도구 8개, write_document 추가) 생성(둘 다 1 vCPU·2GB×1) → 둘 다 검수 중.
+     남은 것: 1.2.0 검수 통과 → '배포하기'(1.1.0만 먼저 통과하면 1.1.0을 먼저 배포해도 됨) → 에이전트 MCP 도구 노드를 '집핏 도구 Vercel'(외부 연결)에서 `zipfit-tools`로 바꾸고 도구 8개 확인.
+   - 빌더 화면 메모: 릴리즈 생성 화면의 추가 옵션(환경 변수·시크릿)은 서버 설정을 자동으로 채우지 않는다 → 릴리즈마다 다시 입력해야 릴리즈 상세 '설정'에 들어간다. 시크릿 값은 사람이 입력. 양식 칸은 실제 키 입력으로 채울 것(브라우저 도구로 값만 넣으면 화면엔 보여도 '생성'을 눌렀을 때 요청이 나가지 않음). 검수 중인 릴리즈가 있어도 새 릴리즈는 만들 수 있다. 실행 이미지 취약점 검사에서 Critical이 1건이라도 있으면 통과 못 함(1.0.0: Critical 0·High 59, python:3.13-slim).
 4. **빌더 Agent 릴리즈 생성**(운영자 보안 검수, 기간 미정·알림 없음) → 검수 완료 후 '배포하기' → 운영 엔드포인트 `https://zipfit.agent.be-myagent.ai/agent/v1/run`에 X-Session-Id로 이어지는 대화 확인. 마감 전에 여유 있게.
 5. (선택) 카카오톡 연결: `kakao_relay/`를 공개 HTTPS에 배포하고 오픈빌더 스킬로 등록.
 6. 기획서 PDF·시연 영상(코드 밖 작업).
