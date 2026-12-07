@@ -58,9 +58,10 @@ ROOMS_SNAPSHOT=tests/fixture_rooms.json ZIPFIT_SIMPLE_MCP=1 python server.py   #
 - 도구 이름·인자를 바꾸면 빌더의 MCP 도구 노드 도구 목록을 새로고침해야 한다(빌더 편집기에서 MCP 도구 노드의 도구 모드를 껐다 켜거나, 사용자에게 요청).
 
 ## 남은 일 (우선순위 순)
-1. **키 연결 검증**: Vercel에 `KAKAO_REST_API_KEY`, `DATA_GO_KR_KEY`(공공데이터포털 일반 인증키 Decoding)가 들어가면 `/healthz`의 integrations가 true인지, 실제 응답 형식이 코드 파싱과 맞는지 확인하고 고친다.
+1. ~~**키 연결 검증**~~(완료, 다시 볼 땐 `/healthz?check=1`): Vercel에 `KAKAO_REST_API_KEY`, `DATA_GO_KR_KEY`(공공데이터포털 일반 인증키 Decoding)가 들어가면 `/healthz`의 integrations가 true인지, 실제 응답 형식이 코드 파싱과 맞는지 확인하고 고친다.
    - 카카오: 2026-12-07 실제 REST 키로 4종 모두 호출·파싱 확인 완료(Vercel에 키만 넣으면 됨). `/v2/routing/walk`(route.properties.totalTime 초), `/v2/routing/publictraffic`(routes[].properties.totalTime·transfers·fare.value), `/v2/local/search/address.json`(documents[].address.b_code 등)
-   - 공공데이터: `BldRgstHubService/getBrTitleInfo`(_type=json), `RTMSDataSvcRHRent|SHRent|OffiRent`(XML, 필드명 deposit/monthlyRent/excluUseAr|totalFloorAr/umdNm)
+   - 공공데이터: 2026-12-07 Vercel 실제 키로 건축물대장·실거래 3종 호출·파싱 확인 완료. `BldRgstHubService/getBrTitleInfo`(_type=json), `RTMSDataSvcRHRent|SHRent|OffiRent`(XML, 필드명 deposit/monthlyRent/excluUseAr|totalFloorAr/umdNm)
+   - 건축HUB는 가끔 503 `SERVICETIMEOUT_ERROR`(JSON 본문)·빈 응답을 준다 → public_data._fetch가 최대 3번 재시도, 건축물대장 12시간 캐시.
 2. **빌더 Playground 시나리오 재확인**: 연세대 추천(실제 경로 시간 표시) → "L021 가격 괜찮아?"(시세 비교) → 주소 넣은 계약 전 점검 → 특약·일정. Playground는 실행마다 기억이 없음.
 3. **빌더 Agent 릴리즈 생성**(운영자 보안 검수, 기간 미정·알림 없음) → 검수 완료 후 '배포하기' → 운영 엔드포인트 `https://zipfit.agent.be-myagent.ai/agent/v1/run`에 X-Session-Id로 이어지는 대화 확인. 마감 전에 여유 있게.
 4. (선택) 카카오톡 연결: `kakao_relay/`를 공개 HTTPS에 배포하고 오픈빌더 스킬로 등록.
