@@ -13,7 +13,8 @@ Be My Agent 빌더 Agent '집핏 ZipFit' (slug zipfit, 변경 불가)
         ▼
 이 저장소의 MCP 서버 — https://zipfit-mcp.vercel.app/mcp  (main에 push하면 Vercel이 자동 재배포)
   ├─ 매물: data/rooms.json 494개 (매물 DB 엑셀 → tools/convert_db.py, 번호 = 엑셀 행 순서 L001~L494)
-  ├─ 웹: /app 지도(KAKAO_JS_KEY)·매물 카드·채팅(간단 모드, 도구 직접 호출), /api/rooms 매물 API
+  ├─ 웹: /app 지도(KAKAO_JS_KEY)·매물 카드·채팅(간단 모드, 도구 직접 호출), /api/rooms 매물 API,
+  │       /card?d= 부모님 확인 카드(precheck_contract 결과의 parent_link, 카톡 공유)
   ├─ 카카오맵 REST (KAKAO_REST_API_KEY): 도보·대중교통 실제 경로, 키워드·주소 검색
   ├─ 공공데이터포털 (DATA_GO_KR_KEY): 건축HUB 건축물대장, 전월세 실거래(연립다세대·단독다가구·오피스텔)
   └─ 규칙·제도 표: 코드에 내장(최우선변제 표, 특약, 일정 규칙, 청년월세·주거안정장학금)
@@ -32,6 +33,7 @@ Be My Agent 빌더 Agent '집핏 ZipFit' (slug zipfit, 변경 불가)
 - `zipfit/simple_mcp.py`: Vercel(서버리스)용 무상태 JSON-RPC 처리기. `VERCEL` 또는 `ZIPFIT_SIMPLE_MCP` 환경 변수가 있으면 사용, 아니면 공식 SDK의 streamable HTTP.
 - `zipfit/landing.py`: 첫 화면(/) 소개·상태·방 찾기 체험 페이지.
 - `zipfit/webapp.py`: /app 지도 웹과 /api/rooms. 예전 웹 데모(zipfit-sigma.vercel.app)를 대신한다.
+- `zipfit/share.py`: 부모님 확인 카드 링크. 점검 인자(주소 제외)를 base64 토큰으로 담고, /card가 같은 값으로 점검을 다시 계산해 보여 준다. 카톡 공유는 /app의 Kakao.Share(텍스트 200자) → 없으면 공유 시트·복사. 카카오 콘솔 [제품 링크 관리] > [웹 도메인]에 사이트 주소 등록 필요.
 - `zipfit/diagnose.py`: `/healthz?check=1` 키 연결 점검(실제 API를 한 번씩 호출, 30초에 1회).
 - `tools/convert_db.py`: 매물 DB 엑셀 → data/rooms.json. 출처 링크·출처 ID·중개사 이름·전화번호·주소는 옮기지 않는다. 엑셀 원본은 커밋 금지(.gitignore).
 - `Dockerfile`: 빌더 자체 호스팅용(MCP Server 'zipfit-tools', 릴리즈 1.0.0 운영자 검수 중). 지금은 Vercel 외부 연결을 쓴다.

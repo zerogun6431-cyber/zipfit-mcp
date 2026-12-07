@@ -196,3 +196,31 @@ def test_convert_db_row_and_snapshot_has_no_private_fields():
         assert "zigbang" not in s and "직방" not in s and "중개사무소" not in s
         ids = [x["매물ID"] for x in _json.loads(s)["rooms"]]
         assert ids == sorted(ids) and len(ids) == len(set(ids))
+
+
+def test_parent_card_link_roundtrip_and_page(monkeypatch):
+    import pytest
+    from zipfit import share
+    monkeypatch.delenv("PUBLIC_BASE_URL", raising=False)
+    args = {"room_id": "l001", "owner_matches_landlord": True, "mortgage_max_claim_manwon": 12000,
+            "estimated_value_manwon": 60000, "building_use": "다가구주택", "seizure_or_auction": None,
+            "address": "서울 어딘가 1-2", "deposit_manwon": "x", "evil": "<script>"}
+    tok = share.encode_card(args)
+    assert tok == share.encode_card(dict(reversed(list(args.items()))))       # 순서가 달라도 같은 주소
+    back = share.decode_card(tok)
+    assert back == {"room_id": "L001", "owner_matches_landlord": True, "mortgage_max_claim_manwon": 12000,
+                    "estimated_value_manwon": 60000, "building_use": "다가구주택"}   # 주소·잘못된 값·모르는 키는 빠짐
+    assert share.card_url(args).startswith("https://zipfit-mcp.vercel.app/card?d=")
+    for bad in ["", "!!!", "a" * 2000, share.encode_card({}).replace("e", "")+"$"]:
+        with pytest.raises(Exception):
+            share.decode_card(bad)
+    l001 = [x for x in run(store().all()) if x.id == "L001"][0]
+    r = precheck.precheck(room=l001, deposit=None, monthly_rent=None, region="서울", owner_matches_landlord=True,
+                          trust_registered=None, seizure_or_auction=None, mortgage_max_claim=12000, mortgage_set_date=None,
+                          senior_deposits=None, estimated_value=60000, building_use="<b>다가구</b>", illegal_building=None,
+                          tax_arrears_checked=None, broker_checked=None)
+    s = share.kakao_summary(r)
+    assert len(s) <= 200 and s.startswith("[집핏]") and "안전 판정" in s and "·" not in s.splitlines()[-1][:1]
+    page = share.card_html(r, back)
+    assert "부모님 확인 카드" in page and r["verdict"] in page and "og:title" in page
+    assert "<b>다가구</b>" not in page and "/app?ids=L001" in page

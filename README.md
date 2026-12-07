@@ -11,7 +11,7 @@
 
 ## 데이터
 - 매물: `data/rooms.json`(494개, 매물 DB 엑셀을 `tools/convert_db.py`로 변환). 파일이 없을 때만 `ROOMS_API_URL`에서 받아 6시간 캐시
-- 웹: `/app` 지도·매물 카드·채팅(간단 모드), `/api/rooms` 매물 API
+- 웹: `/app` 지도·매물 카드·채팅(간단 모드), `/api/rooms` 매물 API, `/card?d=…` 부모님 확인 카드(계약 전 점검 결과를 링크로 공유, 카톡 '부모님께 보내기')
 - 제도 정보: `zipfit/subsidy.py`의 `PROGRAMS`(확인일 2026-12-06), 최우선변제 기준표는 `zipfit/precheck.py`
 
 ## 빌더 등록 (리소스 → MCP Server → Git 저장소)

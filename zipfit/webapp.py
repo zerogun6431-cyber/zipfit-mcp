@@ -98,6 +98,9 @@ APP_HTML = r"""<!doctype html>
   .btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px; }
   .btns button { height:42px; border-radius:10px; font-size:14px; font-weight:700; cursor:pointer; }
   .b-kakao { background:var(--kakao); border:0; color:#191919; }
+  .b-parent { width:100%; height:42px; margin-top:12px; border-radius:10px; border:0; background:var(--accent); color:#fff; font-size:14px;
+              font-weight:700; cursor:pointer; }
+  .m .b-parent { width:auto; padding:0 14px; height:36px; margin-top:10px; font-size:13px; }
   .b-line { background:#fff; border:1px solid #d4d8e3; color:var(--ink); }
   .note { font-size:12px; color:var(--sub); margin-top:10px; }
   /* 채팅 */
@@ -273,12 +276,14 @@ async function openCard(id) {
       ${trip ? row(S.place && S.place.name ? S.place.name.slice(0, 6) : "학교까지", trip.text + (trip.source === "kakao" ? "" : " (추정)")) : ""}
       ${row("신촌역", d["신촌역_도보_분"] != null ? `도보 약 ${d["신촌역_도보_분"]}분` : "")}
     </div>
+    <button class="b-parent" id="parent">부모님께 확인 카드 보내기</button>
     <div class="btns"><button class="b-kakao" id="share">카톡으로 공유</button><button class="b-line" id="ask">중개사에게 문의</button></div>
     <div class="note">${esc(d["데이터_기준일"] || "")} 기준 시연용 데이터예요. 계약 전 등기부·건축물대장을 꼭 확인하세요.</div>
   </div>`;
   box.querySelector(".close").onclick = () => { box.hidden = true; S.active = null; drawRooms(); };
   $("share").onclick = () => share(id, d);
   $("ask").onclick = () => inquiry(id);
+  $("parent").onclick = () => sendParent({ room_id: id });
 }
 function cardPrice(id, d) {  // 전세는 "전세 1억원 / 관리비 8만원"처럼 읽기 쉽게, 월세는 매물 표기 그대로
   const p = S.byId.get(id);
@@ -288,11 +293,22 @@ function cardPrice(id, d) {  // 전세는 "전세 1억원 / 관리비 8만원"�
 async function share(id, d) {
   const url = appLink([id], { lat: d["위도"], lng: d["경도"], r: 300, name: d["동"] });
   const text = `[집핏] ${d["동"]} ${d["구조"]} (${id})\n${cardPrice(id, d)}\n${d["면적"]} · ${d["층"]} · 입주 ${d["입주"]}`;
+  return kakaoShare(text, url, "지도에서 보기");
+}
+async function kakaoShare(text, url, buttonTitle) {
+  text = text.length > 200 ? text.slice(0, 199) + "…" : text;  // 카톡 텍스트 템플릿은 200자까지
   if (window.Kakao && Kakao.isInitialized && Kakao.isInitialized()) {
-    try { Kakao.Share.sendDefault({ objectType: "text", text, link: { mobileWebUrl: url, webUrl: url }, buttonTitle: "지도에서 보기" }); return; } catch (e) {}
+    try { Kakao.Share.sendDefault({ objectType: "text", text, link: { mobileWebUrl: url, webUrl: url }, buttonTitle }); return; } catch (e) {}
   }
-  if (navigator.share) { try { await navigator.share({ title: "집핏 자취방", text, url }); return; } catch (e) { if (e.name === "AbortError") return; } }
-  toast(await copy(text + "\n" + url) ? "공유할 내용을 복사했어요. 카톡에 붙여 넣어 보내세요." : "복사하지 못했어요.");
+  if (navigator.share) { try { await navigator.share({ title: "집핏", text, url }); return; } catch (e) { if (e.name === "AbortError") return; } }
+  toast(await copy(text + "\n" + url) ? "보낼 내용을 복사했어요. 카톡에 붙여 넣어 보내세요." : "복사하지 못했어요.");
+}
+async function sendParent(args, prev) {  // 계약 전 점검 → 부모님 확인 카드 링크를 카톡으로
+  try {
+    const r = prev || await tool("precheck_contract", args);
+    if (!r.parent_link) return toast(r.display_text || "카드를 만들지 못했어요.");
+    await kakaoShare(r.parent_share_text || "[집핏] 자취방 계약 전 점검 — 부모님 확인용", r.parent_link, "확인 카드 보기");
+  } catch (e) { toast("카드를 만들지 못했어요."); }
 }
 async function inquiry(id) {
   try {
@@ -324,7 +340,7 @@ async function handle(text) {
   if (q.id) {
     openCard(q.id);
     if (/(가격|시세|비싸|싼|괜찮|적당|실거래)/.test(q.t)) return toolReply("compare_market_price", { room_id: q.id });
-    if (/(점검|안전|위험|등기|계약\s*전|사기|보증금 보호)/.test(q.t)) return toolReply("precheck_contract", { room_id: q.id });
+    if (/(점검|안전|위험|등기|계약\s*전|사기|보증금 보호|부모)/.test(q.t)) return toolReply("precheck_contract", { room_id: q.id });
     if (/(특약|계약서)/.test(q.t)) return toolReply("draft_special_terms", { room_id: q.id });
     return toolReply("get_room", { room_id: q.id });
   }
@@ -354,7 +370,11 @@ async function handle(text) {
 }
 async function toolReply(name, args) {
   const r = await tool(name, args);
-  say(linkify(r.display_text || "결과를 읽지 못했어요."), "bot");
+  const el = say(linkify(r.display_text || "결과를 읽지 못했어요."), "bot");
+  if (name === "precheck_contract" && r.parent_link) {
+    const b = document.createElement("button"); b.className = "b-parent"; b.textContent = "부모님께 확인 카드 보내기";
+    b.onclick = () => sendParent(args, r); el.appendChild(document.createElement("br")); el.appendChild(b);
+  }
 }
 function setSugg(list) {
   $("sugg").innerHTML = list.map(s => `<button type="button">${esc(s)}</button>`).join("");

@@ -143,6 +143,18 @@ async def precheck_contract(
         result["display_text"] += "\n- " + info
     elif building_note:
         result["display_text"] += "\n- " + building_note
+    # 부모님께 보낼 카드 링크: 같은 점검 값을 주소에 담는다(정확한 주소는 빼고 건축물대장 용도만)
+    from zipfit import share
+    link = share.card_url({
+        "room_id": room.id if room else None, "deposit_manwon": deposit_manwon, "monthly_rent_manwon": monthly_rent_manwon,
+        "region": region, "owner_matches_landlord": owner_matches_landlord, "trust_registered": trust_registered,
+        "seizure_or_auction": seizure_or_auction, "mortgage_max_claim_manwon": mortgage_max_claim_manwon,
+        "mortgage_set_date": mortgage_set_date, "senior_deposits_manwon": senior_deposits_manwon,
+        "estimated_value_manwon": estimated_value_manwon, "building_use": building_use, "illegal_building": illegal_building,
+        "tax_arrears_checked": tax_arrears_checked, "broker_checked": broker_checked})
+    result["parent_link"] = link
+    result["parent_share_text"] = share.kakao_summary(result)
+    result["parent_card"] += f"\n카드로 보기: {link}"
     return result
 
 
@@ -272,6 +284,33 @@ async def healthz(request: Request) -> JSONResponse:
     return JSONResponse(body)
 
 
+@mcp.custom_route("/card", methods=["GET"])
+async def parent_card_page(request: Request) -> HTMLResponse:
+    """부모님 확인 카드: 링크에 담긴 점검 값으로 다시 계산해서 보여 준다."""
+    from zipfit import share
+    try:
+        a = share.decode_card(request.query_params.get("d", ""))
+    except Exception:  # noqa: BLE001
+        return HTMLResponse(share.error_html("카드 링크가 올바르지 않아요."), status_code=400)
+    room = None
+    if a.get("room_id"):
+        try:
+            room = await store.get(a["room_id"])
+        except RoomsUnavailable:
+            room = None
+    if room is None and a.get("deposit_manwon") is None:
+        return HTMLResponse(share.error_html("카드에 담긴 매물을 찾지 못했어요."), status_code=404)
+    result = precheck_mod.precheck(
+        room=room, deposit=a.get("deposit_manwon"), monthly_rent=a.get("monthly_rent_manwon"), region=a.get("region", "서울"),
+        owner_matches_landlord=a.get("owner_matches_landlord"), trust_registered=a.get("trust_registered"),
+        seizure_or_auction=a.get("seizure_or_auction"), mortgage_max_claim=a.get("mortgage_max_claim_manwon"),
+        mortgage_set_date=a.get("mortgage_set_date"), senior_deposits=a.get("senior_deposits_manwon"),
+        estimated_value=a.get("estimated_value_manwon"), building_use=a.get("building_use"),
+        illegal_building=a.get("illegal_building"), tax_arrears_checked=a.get("tax_arrears_checked"),
+        broker_checked=a.get("broker_checked"))
+    return HTMLResponse(share.card_html(result, a))
+
+
 @mcp.custom_route("/app", methods=["GET"])
 async def web_app(request: Request) -> HTMLResponse:
     from zipfit.webapp import app_html
@@ -335,6 +374,7 @@ def build_app():
             Route("/healthz", healthz, methods=["GET"]),
             Route("/ics", ics, methods=["GET"]),
             Route("/app", web_app, methods=["GET"]),
+            Route("/card", parent_card_page, methods=["GET"]),
             Route("/api/rooms", api_rooms, methods=["GET"]),
             Route("/", landing, methods=["GET"]),
         ])
