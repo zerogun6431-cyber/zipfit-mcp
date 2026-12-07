@@ -36,7 +36,7 @@ Be My Agent 빌더 Agent '집핏 ZipFit' (slug zipfit, 변경 불가)
 - `zipfit/share.py`: 부모님 확인 카드 링크. 점검 인자(주소 제외)를 base64 토큰으로 담고, /card가 같은 값으로 점검을 다시 계산해 보여 준다. 카톡 공유는 /app과 /card의 "카톡으로 보내기" 버튼: Kakao.Share(텍스트 200자) → 없으면 공유 시트·복사. 카카오 콘솔 [제품 링크 관리] > [웹 도메인]에 사이트 주소 등록 필요.
 - `zipfit/diagnose.py`: `/healthz?check=1` 키 연결 점검(실제 API를 한 번씩 호출, 30초에 1회).
 - `tools/convert_db.py`: 매물 DB 엑셀 → data/rooms.json. 출처 링크·출처 ID·중개사 이름·전화번호·주소는 옮기지 않는다. 엑셀 원본은 커밋 금지(.gitignore).
-- `Dockerfile`: 빌더 자체 호스팅용(MCP Server 'zipfit-tools', 릴리즈 1.0.0 운영자 검수 중). 지금은 Vercel 외부 연결을 쓴다.
+- `Dockerfile`: 빌더 자체 호스팅용(MCP Server 'zipfit-tools'). **빌더는 에이전트 MCP 도구를 빌더 밖 서버(Vercel 등)에 연결하는 것을 허용하지 않는다**(검수 경고: 'MCP Tools 노드가 플랫폼 밖 서버로 사용자 입력을 전송'). 그래서 MCP는 빌더 MCP Server(이 Dockerfile, 공식 SDK streamable HTTP `/mcp`, 포트 8000)로 옮기고, Vercel은 웹(/app, /card)만 맡는다. 빌더 MCP Server는 코드가 바뀌면 다시 빌드·릴리즈해야 반영된다(Vercel처럼 push 즉시 반영 아님).
 - `kakao_relay/`: 카카오톡 오픈빌더 스킬 ↔ 빌더 운영 엔드포인트 중계 서버(이전 버전에서 가져옴, 아직 배포 안 함).
 
 ## 명령
@@ -63,6 +63,8 @@ ROOMS_SNAPSHOT=tests/fixture_rooms.json ZIPFIT_SIMPLE_MCP=1 python server.py   #
    - 공공데이터: 2026-12-07 Vercel 실제 키로 건축물대장·실거래 3종 호출·파싱 확인 완료. `BldRgstHubService/getBrTitleInfo`(_type=json), `RTMSDataSvcRHRent|SHRent|OffiRent`(XML, 필드명 deposit/monthlyRent/excluUseAr|totalFloorAr/umdNm)
    - 건축HUB는 가끔 503 `SERVICETIMEOUT_ERROR`(JSON 본문)·빈 응답을 준다 → public_data._fetch가 최대 3번 재시도, 건축물대장 12시간 캐시.
 2. **빌더 Playground 시나리오 재확인**: 연세대 추천(실제 경로 시간 표시) → "L021 가격 괜찮아?"(시세 비교) → 주소 넣은 계약 전 점검 → 특약·일정. Playground는 실행마다 기억이 없음.
-3. **빌더 Agent 릴리즈 생성**(운영자 보안 검수, 기간 미정·알림 없음) → 검수 완료 후 '배포하기' → 운영 엔드포인트 `https://zipfit.agent.be-myagent.ai/agent/v1/run`에 X-Session-Id로 이어지는 대화 확인. 마감 전에 여유 있게.
-4. (선택) 카카오톡 연결: `kakao_relay/`를 공개 HTTPS에 배포하고 오픈빌더 스킬로 등록.
-5. 기획서 PDF·시연 영상(코드 밖 작업).
+3. **MCP를 빌더 MCP Server로 전환**(최우선): 리소스 → MCP Server → Git 저장소(main, Dockerfile, 포트 8000), 시크릿 `KAKAO_REST_API_KEY`·`DATA_GO_KR_KEY`, 환경 변수 `PUBLIC_BASE_URL=https://zipfit-mcp.vercel.app`(부모님 카드 링크) → 릴리즈·검수 → 에이전트 MCP 도구 카드를 이 서버로 바꾸고 도구 목록 새로고침.
+   바깥 API(카카오·공공데이터)가 막혀 있으면 1분씩 건너뛰고 추정값으로 답한다(kakao._down_until, public_data.Unreachable).
+4. **빌더 Agent 릴리즈 생성**(운영자 보안 검수, 기간 미정·알림 없음) → 검수 완료 후 '배포하기' → 운영 엔드포인트 `https://zipfit.agent.be-myagent.ai/agent/v1/run`에 X-Session-Id로 이어지는 대화 확인. 마감 전에 여유 있게.
+5. (선택) 카카오톡 연결: `kakao_relay/`를 공개 HTTPS에 배포하고 오픈빌더 스킬로 등록.
+6. 기획서 PDF·시연 영상(코드 밖 작업).

@@ -31,6 +31,14 @@ TRANSIENT_CODES = {"01", "04", "05", "99"}  # 포털 returnReasonCode: 앱 오�
 class TransientError(RuntimeError):
     """포털 서버가 잠시 응답하지 않는 오류(다시 물으면 될 수 있음)."""
 
+
+class Unreachable(TransientError):
+    """연결 자체가 안 됨(망 차단·시간 초과). 다시 묻지 않고 DOWN_SEC 동안 건너뛴다."""
+
+
+DOWN_SEC = 60.0
+_down_until = 0.0
+
 RENT_APIS = {
     "연립다세대": "RTMSDataSvcRHRent/getRTMSDataSvcRHRent",
     "단독다가구": "RTMSDataSvcSHRent/getRTMSDataSvcSHRent",
@@ -59,6 +67,9 @@ def enabled() -> bool:
 
 
 def _fetch_once(url: str) -> str:
+    global _down_until
+    if time.monotonic() < _down_until:
+        raise Unreachable("data.go.kr 연결 안 됨(잠시 건너뜀)")
     req = urllib.request.Request(url, headers={"User-Agent": "zipfit-mcp/1.0"})
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:  # noqa: S310 (공공데이터포털 고정 주소)
@@ -69,8 +80,9 @@ def _fetch_once(url: str) -> str:
         if e.code >= 500:
             raise TransientError(f"data.go.kr {e.code}") from e
         raise RuntimeError(f"data.go.kr {e.code}: {body[:200]}") from e
-    except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
-        raise TransientError(f"data.go.kr 연결 실패: {type(e).__name__}") from e
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        _down_until = time.monotonic() + DOWN_SEC
+        raise Unreachable(f"data.go.kr 연결 실패: {type(e).__name__}") from e
     if not text.strip():
         raise TransientError("data.go.kr 빈 응답")
     _check_error_text(text)
@@ -83,6 +95,8 @@ def _fetch(url: str) -> str:
     for attempt in range(1, RETRIES + 1):
         try:
             return _fetch_once(url)
+        except Unreachable:
+            raise
         except TransientError:
             if attempt == RETRIES or time.monotonic() - start + wait > RETRY_BUDGET:
                 raise

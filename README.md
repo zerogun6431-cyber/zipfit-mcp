@@ -16,7 +16,8 @@
 
 ## 빌더 등록 (리소스 → MCP Server → Git 저장소)
 - Git URL: 이 저장소, 브랜치 `main`, Dockerfile 경로 `Dockerfile`, 컨테이너 포트 `8000`
-- 환경 변수(선택): `KAKAO_JS_KEY`(/app 지도·카톡 공유), `ROOMS_API_URL`, `ZIPFIT_WEB_URL`, `PUBLIC_BASE_URL`
+- 환경 변수(선택): `PUBLIC_BASE_URL`(부모님 카드 링크 주소, 예: `https://zipfit-mcp.vercel.app`), `ZIPFIT_WEB_URL`(지도 링크), `KAKAO_JS_KEY`(/app 지도·카톡 공유, 웹을 이 서버에서 띄울 때만), `ROOMS_API_URL`
+- 빌더는 에이전트 MCP 도구를 빌더 밖 서버에 연결하는 것을 허용하지 않으므로, 에이전트는 이 MCP Server에 연결한다. Vercel 배포는 웹(/app, /card)용
 - 시크릿(선택): `KAKAO_REST_API_KEY`, `DATA_GO_KR_KEY`, `MCP_AUTH_TOKEN`
 - 상태 확인: `GET /healthz` → 매물 수와 데이터 출처
 

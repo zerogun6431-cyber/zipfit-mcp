@@ -3,12 +3,14 @@
 - 키워드로 장소 검색 / 주소로 좌표 변환: 사전에 없는 장소, 계약할 집 주소 → 법정동 코드·지번
 - 도보 경로 / 대중교통 경로: 추천한 방에서 학교까지 실제 소요 시간
 카카오맵 API 정책상 응답을 저장·캐시하지 않고 요청마다 실시간으로 조회한 뒤 버린다.
+연결 자체가 안 되면(망 차단·시간 초과) 1분 동안은 부르지 않고 바로 실패 → 각 기능이 추정값·안내로 빨리 답한다.
 """
 from __future__ import annotations
 
 import asyncio
 import json
 import os
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -16,6 +18,8 @@ from typing import Any
 
 BASE = "https://dapi.kakao.com"
 TIMEOUT = float(os.environ.get("KAKAO_TIMEOUT_SEC", "6"))
+DOWN_SEC = 60.0      # 연결 실패 뒤 부르지 않고 건너뛰는 시간
+_down_until = 0.0
 
 
 def key() -> str:
@@ -27,6 +31,9 @@ def enabled() -> bool:
 
 
 def _get(path: str, params: dict[str, Any]) -> dict[str, Any]:
+    global _down_until
+    if time.monotonic() < _down_until:
+        raise RuntimeError("kakao 연결 안 됨(잠시 건너뜀)")
     url = BASE + path + "?" + urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
     req = urllib.request.Request(url, headers={"Authorization": f"KakaoAK {key()}"})
     try:
@@ -35,6 +42,9 @@ def _get(path: str, params: dict[str, Any]) -> dict[str, Any]:
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", "ignore")[:200]
         raise RuntimeError(f"kakao {e.code}: {body}") from e
+    except (urllib.error.URLError, TimeoutError, OSError) as e:   # 망 차단·시간 초과: 1분 동안 건너뛴다
+        _down_until = time.monotonic() + DOWN_SEC
+        raise RuntimeError(f"kakao 연결 실패: {type(e).__name__}") from e
 
 
 async def get(path: str, params: dict[str, Any]) -> dict[str, Any]:

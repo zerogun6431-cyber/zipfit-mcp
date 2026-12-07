@@ -324,3 +324,27 @@ def test_precheck_finds_address_from_room_location(monkeypatch):
     r2 = run(server.precheck_contract(room_id="L001", address="서울 마포구 노고산동 31-12"))
     assert "address" not in r2 and kakao.COORD2ADDRESS not in [a[0] for a in asked]   # 사용자가 준 주소가 우선
     assert "집 주소:" not in r2["display_text"]
+
+
+def test_unreachable_hosts_are_skipped_for_a_while(monkeypatch):
+    """플랫폼 안에서 바깥 API가 막혀 있으면: 첫 실패 뒤 1분 동안은 기다리지 않고 바로 실패 → 추정값으로 빨리 답한다."""
+    import urllib.error
+    import pytest
+    n = {"kakao": 0, "data": 0}
+
+    def blocked(req, timeout=None):
+        n["kakao" if "kakao" in req.full_url else "data"] += 1
+        raise urllib.error.URLError(TimeoutError("timed out"))
+    monkeypatch.setattr(kakao.urllib.request, "urlopen", blocked)
+    monkeypatch.setattr(public_data.urllib.request, "urlopen", blocked)
+    monkeypatch.setattr(kakao, "_down_until", 0.0)
+    monkeypatch.setattr(public_data, "_down_until", 0.0)
+    monkeypatch.setattr(public_data.time, "sleep", lambda s: (_ for _ in ()).throw(AssertionError("재시도하면 안 됨")))
+    for _ in range(3):
+        with pytest.raises(RuntimeError):
+            kakao._get(kakao.KEYWORD, {"query": "x"})
+        with pytest.raises(public_data.TransientError):
+            public_data._fetch("https://apis.data.go.kr/x")
+    assert n == {"kakao": 1, "data": 1}
+    monkeypatch.setattr(kakao, "_down_until", 0.0)
+    monkeypatch.setattr(public_data, "_down_until", 0.0)
