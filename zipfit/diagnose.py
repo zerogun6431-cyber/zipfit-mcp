@@ -69,7 +69,7 @@ async def _check_building(addr: dict[str, Any] | None) -> dict[str, Any]:
     if not addr:
         return {"ok": False, "error": "skipped: 카카오 주소 검색 결과가 필요해요"}
     try:
-        b = await public_data.building_title(addr["b_code"], addr["main_no"], addr["sub_no"], addr["mountain"])
+        b = await public_data._building_title(addr["b_code"], addr["main_no"], addr["sub_no"], addr["mountain"])  # 캐시 없이 실제 호출
     except Exception as e:  # noqa: BLE001
         return _err(e)
     return {"ok": b is not None, "parsed": b}

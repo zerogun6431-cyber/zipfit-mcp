@@ -205,3 +205,79 @@ def test_data_go_kr_403_bad_key_is_readable(monkeypatch):
     with pytest.raises(RuntimeError) as ei:
         public_data._fetch("https://apis.data.go.kr/x")
     assert str(ei.value) == "data.go.kr 인증 오류: 등록되지 않은 서비스키"
+
+
+DATA_GO_KR_TIMEOUT_JSON = json.dumps({"OpenAPI_ServiceResponse": {"cmmMsgHeader": {
+    "errMsg": "SERVICETIMEOUT_ERROR", "returnAuthMsg": "서비스 연결실패 에러", "returnReasonCode": "05"}}}, ensure_ascii=False)
+
+
+def _fake_responses(monkeypatch, responses):
+    """urlopen이 차례로 responses를 돌려준다: (상태코드, 본문). 200이 아니면 HTTPError."""
+    import io
+    import urllib.error
+    calls = []
+
+    class Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        code, body = responses[len(calls)]
+        calls.append(code)
+        if code != 200:
+            raise urllib.error.HTTPError(req.full_url, code, "x", {}, io.BytesIO(body.encode()))
+        return Resp(body.encode())
+    monkeypatch.setattr(public_data.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(public_data.time, "sleep", lambda s: None)
+    return calls
+
+
+def test_data_go_kr_retries_timeout_and_empty_then_succeeds(monkeypatch):
+    """실제로 건축HUB가 가끔 503 SERVICETIMEOUT_ERROR(JSON 본문)나 빈 응답을 준다 → 다시 물어서 성공."""
+    calls = _fake_responses(monkeypatch, [(503, DATA_GO_KR_TIMEOUT_JSON), (200, ""), (200, '{"response": {}}')])
+    assert public_data._fetch("https://apis.data.go.kr/x") == '{"response": {}}'
+    assert calls == [503, 200, 200]
+
+
+def test_data_go_kr_gives_up_with_transient_error(monkeypatch):
+    import pytest
+    calls = _fake_responses(monkeypatch, [(503, DATA_GO_KR_TIMEOUT_JSON)] * 5)
+    with pytest.raises(public_data.TransientError):
+        public_data._fetch("https://apis.data.go.kr/x")
+    assert len(calls) == public_data.RETRIES
+
+
+def test_data_go_kr_auth_error_is_not_retried(monkeypatch):
+    import pytest
+    calls = _fake_responses(monkeypatch, [(403, DATA_GO_KR_BAD_KEY)] * 3)
+    with pytest.raises(RuntimeError) as ei:
+        public_data._fetch("https://apis.data.go.kr/x")
+    assert not isinstance(ei.value, public_data.TransientError) and len(calls) == 1
+    # 200 + 포털 오류 XML(시간 초과 사유 코드 05)은 일시 오류로 본다
+    with pytest.raises(public_data.TransientError):
+        public_data._check_error_text(DATA_GO_KR_BAD_KEY.replace("<returnReasonCode>30", "<returnReasonCode>05"))
+
+
+def test_building_title_is_cached_and_busy_message(monkeypatch):
+    import server
+    monkeypatch.setenv("DATA_GO_KR_KEY", "k")
+    monkeypatch.setenv("KAKAO_REST_API_KEY", "k")
+    public_data._building_cache.clear()
+    body = {"response": {"body": {"items": {"item": {"platPlc": "서울 마포구 노고산동 31-12", "mainPurpsCdNm": "다세대주택"}}}}}
+    n = []
+    monkeypatch.setattr(public_data, "_fetch", lambda url: n.append(1) or json.dumps(body))
+    a = run(public_data.building_title("1144010700", "31", "12", False))
+    b = run(public_data.building_title("1144010700", "31", "12", False))
+    assert a == b and len(n) == 1   # 같은 주소는 12시간 같은 답
+
+    def busy(url):
+        raise public_data.TransientError("data.go.kr 503")
+    public_data._building_cache.clear()
+    monkeypatch.setattr(public_data, "_fetch", busy)
+    monkeypatch.setattr(kakao, "_get", fake_kakao)
+    building, note = run(server._lookup_building("서울 마포구 노고산동 31-12"))
+    assert building is None and "잠시 응답하지 않아" in note and "Error" not in note
+    public_data._building_cache.clear()

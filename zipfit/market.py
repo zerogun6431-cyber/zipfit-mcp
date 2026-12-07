@@ -70,6 +70,9 @@ async def compare(*, room: Room | None, dong: str | None, area: float | None, de
     errors = [r for r in results if isinstance(r, Exception)]
     deals = [d for r in results if isinstance(r, list) for d in r]
     if not deals and errors:
+        if all(isinstance(e, public_data.TransientError) for e in errors):
+            return {"ok": False, "error": "api_busy",
+                    "display_text": "실거래가 서버(국토교통부·공공데이터포털)가 잠시 응답하지 않아요. 잠시 뒤 다시 물어봐 주세요."}
         return {"ok": False, "error": "api_error", "display_text": f"실거래가를 불러오지 못했어요: {errors[0]}"}
 
     def match(d: dict, same_dong: bool) -> bool:

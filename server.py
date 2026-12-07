@@ -169,6 +169,8 @@ async def _lookup_building(address: str) -> tuple[dict | None, str | None]:
         if not b:
             return None, f"{a['address_name']}의 건축물대장 표제부가 없어요(무허가·미등재 건물인지 확인 필요)."
         return b, None
+    except public_data.TransientError:
+        return None, "건축물대장 서버(공공데이터포털)가 잠시 응답하지 않아 자동 조회를 못 했어요. 잠시 뒤 다시 점검하거나 정부24에서 직접 열람해 주세요."
     except Exception as e:  # noqa: BLE001
         return None, f"건축물대장 조회 중 오류가 났어요({type(e).__name__}). 정부24에서 직접 열람해 주세요."
 
