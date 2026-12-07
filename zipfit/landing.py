@@ -59,6 +59,7 @@ LANDING_HTML = """<!doctype html>
     <div class="step"><b>2단계</b><h3>계약 전 점검 + 부모님 확인</h3><p>등기부 내용과 건축물대장(주소로 자동 조회)으로 안전 / 확인 필요 / 위험을 판정하고 부모님께 보낼 카드를 만들어요.</p><code>precheck_contract</code></div>
     <div class="step"><b>3단계</b><h3>계약서</h3><p>중도 퇴실, 근저당, 부모님 송금 같은 상황에 맞는 특약 문구와 계약일 확인 목록을 줘요.</p><code>draft_special_terms</code></div>
     <div class="step"><b>4단계</b><h3>계약 후 처리</h3><p>전월세 신고·전입신고·월세·재계약 통보 일정을 만들고, 청년월세·주거안정장학금 자격을 확인해요.</p><code>plan_after_contract</code> <code>check_housing_support</code></div>
+    <div class="step"><b>모든 단계</b><h3>문의문·요약</h3><p>방 비교 요약, 그 방에 맞춘 중개사 문의, 시세를 근거로 한 가격 조정, 계약 전 서류 요청, 계약 한 장 요약, 집주인에게 보낼 문자를 정해진 틀로 만들어요.</p><code>write_document</code></div>
   </div>
 
   <h2>방 찾기 체험</h2>

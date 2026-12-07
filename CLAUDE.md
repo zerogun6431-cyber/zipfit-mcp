@@ -21,7 +21,7 @@ Be My Agent 빌더 Agent '집핏 ZipFit' (slug zipfit, 변경 불가)
 ```
 키가 없으면 각 기능은 추정값·안내 문구로 동작한다. 연결 상태: `GET /healthz` → `integrations`.
 
-## 도구 7개 (server.py)
+## 도구 8개 (server.py)
 | 단계 | 도구 | 파일 |
 |---|---|---|
 | 1 방 찾기 | `search_rooms`, `get_room` | zipfit/search.py, places.py, nearby.py(시설 종류 '헬스장' 등), kakao.py |
@@ -29,6 +29,7 @@ Be My Agent 빌더 Agent '집핏 ZipFit' (slug zipfit, 변경 불가)
 | 2 계약 전 점검 + 부모님 카드 | `precheck_contract` (address 주면 건축물대장 자동 조회) | zipfit/precheck.py |
 | 3 계약서 | `draft_special_terms` | zipfit/terms.py |
 | 4 계약 후 | `plan_after_contract`, `check_housing_support` | zipfit/schedule.py, subsidy.py |
+| 전 단계 문서 | `write_document` (방 비교·중개사 문의·가격 조정·서류 요청·계약 요약·수리 요청·퇴실 통보·보증금 반환) | zipfit/documents.py |
 
 - `zipfit/simple_mcp.py`: Vercel(서버리스)용 무상태 JSON-RPC 처리기. `VERCEL` 또는 `ZIPFIT_SIMPLE_MCP` 환경 변수가 있으면 사용, 아니면 공식 SDK의 streamable HTTP.
 - `zipfit/landing.py`: 첫 화면(/) 소개·상태·방 찾기 체험 페이지.

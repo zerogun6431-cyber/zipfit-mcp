@@ -1,7 +1,7 @@
 """집핏 ZipFit MCP 서버 — Be My Agent 빌더 등록용.
 
 대학생·학부모의 자취방 계약 4단계(방 찾기 → 계약 전 점검·부모님 확인 → 계약서 특약 → 계약 후 일정·지원금)를
-도구 6개로 제공한다. 전송 방식은 Streamable HTTP, 경로 /mcp, 컨테이너 포트 8000.
+도구 8개로 제공한다(문의문·요약 같은 문서 초안 포함). 전송 방식은 Streamable HTTP, 경로 /mcp, 컨테이너 포트 8000.
 
 환경 변수(모두 선택)
   ROOMS_API_URL       매물 API (기본: 집핏 웹 데모 /api/rooms)
@@ -27,6 +27,7 @@ from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from mcp.server.mcpserver import MCPServer
 
+from zipfit import documents
 from zipfit import kakao
 from zipfit import market as market_mod
 from zipfit import precheck as precheck_mod
@@ -34,16 +35,18 @@ from zipfit import public_data
 from zipfit import schedule as schedule_mod
 from zipfit import subsidy as subsidy_mod
 from zipfit import terms as terms_mod
+from zipfit.places import resolve
 from zipfit.rooms import FACILITY_KINDS, RoomStore, RoomsUnavailable
 from zipfit.search import room_detail, search_rooms
 
 INSTRUCTIONS = (
     "집핏: 대학생과 학부모의 자취방 계약 도우미 도구. 단계별로 search_rooms(방 찾기) → get_room(상세·중개사 문의) → "
     "precheck_contract(계약 전 점검·부모님 카드) → draft_special_terms(특약) → plan_after_contract(일정) 순서로 쓰고, "
-    "check_housing_support(지원금)와 compare_market_price(주변 실거래 시세)는 필요할 때 쓴다. 각 결과의 display_text를 그대로 보여 주고 숫자는 바꾸지 않는다."
+    "check_housing_support(지원금)와 compare_market_price(주변 실거래 시세)는 필요할 때 쓴다. 방 비교 요약·문의문·가격 조정·서류 요청·"
+    "계약 요약·집주인 문자(수리 요청·퇴실 통보·보증금 반환)는 write_document로 만든다. 각 결과의 display_text를 그대로 보여 주고 숫자는 바꾸지 않는다."
 )
 
-mcp = MCPServer(name="zipfit", title="집핏 자취방 계약 도우미", instructions=INSTRUCTIONS, version="1.0.0")
+mcp = MCPServer(name="zipfit", title="집핏 자취방 계약 도우미", instructions=INSTRUCTIONS, version="1.2.0")
 store = RoomStore()
 
 
@@ -284,6 +287,77 @@ async def check_housing_support(
                              basic_or_near_poor=basic_or_near_poor, own_income_pct=own_income_pct,
                              hometown_far=hometown_far, lives_in_seoul=lives_in_seoul, deposit=deposit_manwon,
                              monthly_rent=monthly_rent_manwon, maint=maint_manwon)
+
+
+@mcp.tool()
+async def write_document(
+    kind: Annotated[str, Field(description="만들 문서. '방 비교'(매물 2~3개 비교 요약, 부모님 공유용) / '중개사 문의'(그 방에 맞춘 문의 문자) / "
+                                           "'가격 조정'(실거래 시세를 근거로 한 가격 조정 문자) / '서류 요청'(계약 전 서류 요청 문자) / "
+                                           "'계약 요약'(계약 한 장 요약, 보관·부모님 공유용) / '수리 요청' / '퇴실 통보' / '보증금 반환'(집주인에게 보낼 문자)")],
+    room_ids: Annotated[list[str] | None, Field(description="매물 번호. '방 비교'는 2~3개, 나머지는 1개. 예: ['L021','L030']")] = None,
+    place: Annotated[str | None, Field(description="'방 비교'에서 거리를 잴 곳(학교·역). 예: '연세대'")] = None,
+    desired_deposit_manwon: Annotated[int | None, Field(description="'가격 조정': 원하는 보증금(전세면 전세금, 만원)")] = None,
+    desired_rent_manwon: Annotated[int | None, Field(description="'가격 조정': 원하는 월세(만원)")] = None,
+    deposit_manwon: Annotated[int | None, Field(description="매물 번호가 없을 때 보증금(만원). '퇴실 통보'·'보증금 반환'·'계약 요약'에 씀")] = None,
+    monthly_rent_manwon: Annotated[int | None, Field(description="매물 번호가 없을 때 월세(만원)")] = None,
+    move_in_date: Annotated[str | None, Field(description="입주일(YYYY-MM-DD). '계약 요약'의 일정, 만료일 계산에 씀")] = None,
+    contract_date: Annotated[str | None, Field(description="계약서 쓴 날(YYYY-MM-DD). '계약 요약'의 전월세 신고 마감 계산에 씀")] = None,
+    contract_months: Annotated[int, Field(description="계약 기간(개월). 기본 12", ge=1, le=48)] = 12,
+    contract_end_date: Annotated[str | None, Field(description="계약 만료일(YYYY-MM-DD). 모르면 입주일+계약 기간으로 계산")] = None,
+    issue: Annotated[str | None, Field(description="'수리 요청': 무엇이 고장 났는지. 예: '보일러 온수가 안 나와요'")] = None,
+    issue_since: Annotated[str | None, Field(description="'수리 요청': 언제부터(YYYY-MM-DD)")] = None,
+    agreed_terms: Annotated[list[str] | None, Field(description="'계약 요약'에 적을 특약·약속. 예: ['입주 전 도배', '중도 퇴실 시 새 세입자 구하면 위약금 없음']")] = None,
+) -> dict[str, Any]:
+    """[문서] 문의문·요약 초안을 정해진 틀로 만든다(같은 입력이면 같은 문장). 방 비교 요약, 중개사 문의, 가격 조정 요청,
+    계약 전 서류 요청, 계약 한 장 요약, 집주인에게 보낼 수리 요청·퇴실 통보·보증금 반환 문자. display_text를 그대로 보여 준다.
+    이름·동호수·계좌는 받지 않고 '(이름)'처럼 빈자리로 남긴다. 법률 자문이 아니라 문장 초안이다."""
+    k = documents.normalize_kind(kind)
+    if k is None:
+        return documents.error("unknown_kind", "만들 수 있는 문서: " + ", ".join(documents.KINDS))
+    today = date.today()
+    rooms = []
+    for rid in room_ids or []:
+        try:
+            room = await store.get(rid)
+        except RoomsUnavailable as e:
+            return {"ok": False, "error": "rooms_unavailable", "display_text": str(e)}
+        if room is None:
+            return documents.error("not_found", f"{rid} 매물을 찾지 못했어요. 매물 번호를 다시 확인해 주세요.")
+        if room.id not in [r.id for r in rooms]:
+            rooms.append(room)
+    first = rooms[0] if rooms else None
+    deposit = deposit_manwon if deposit_manwon is not None else (first.deposit if first else None)
+
+    if k == "방 비교":
+        if len(rooms) < 2:
+            return documents.error("need_rooms", "비교할 매물 번호를 2개 이상 알려 주세요. 예: L021, L030")
+        pl = await resolve(place, {}) if place else None
+        return await documents.compare_rooms(rooms[:3], pl, today)
+    if k in ("중개사 문의", "가격 조정") and first is None:
+        return documents.error("need_room", "어느 방인지 매물 번호를 알려 주세요. 예: L021")
+    if k == "중개사 문의":
+        return documents.broker_inquiry(first)
+    if k == "가격 조정":
+        market = None
+        if public_data.enabled():
+            try:
+                market = await market_mod.compare(room=first, dong=None, area=None, deposit=None, rent=None, deal=None)
+            except Exception:  # noqa: BLE001
+                market = {"ok": False}
+        return documents.price_request(first, desired_deposit_manwon, desired_rent_manwon, market)
+    if k == "서류 요청":
+        return documents.document_request(first)
+    if k == "계약 요약":
+        return documents.contract_summary(first, deposit_manwon, monthly_rent_manwon, None, move_in_date, contract_date,
+                                          contract_months, agreed_terms, today)
+    if k == "수리 요청":
+        return documents.repair_request(issue, issue_since)
+    end = documents.contract_end(contract_end_date, move_in_date, contract_months)
+    if end is None:
+        return documents.error("need_end", "계약 만료일(또는 입주일과 계약 기간)을 알려 주세요. 예: 2028-02-19")
+    if k == "퇴실 통보":
+        return documents.leave_notice(end, deposit, today)
+    return documents.deposit_return(end, deposit, today)
 
 
 @mcp.custom_route("/healthz", methods=["GET"])

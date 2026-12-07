@@ -123,4 +123,5 @@ async def compare(*, room: Room | None, dong: str | None, area: float | None, de
     lines.append("(국토교통부 실거래가 기준 · 관리비 제외 · 최근 1~2개월은 신고가 덜 반영돼요)")
     return {"ok": True, "count": len(comps), "scope": scope, "deal": deal, "period": period,
             "this_value": mine_val, "median_value": med_val, "rank_pct": rank, "verdict": verdict,
+            "median_deposit": None if deal == "전세" else med_dep, "median_rent": None if deal == "전세" else med_rent,
             "recent": recent, "errors": [str(e) for e in errors[:2]], "display_text": "\n".join(lines)}

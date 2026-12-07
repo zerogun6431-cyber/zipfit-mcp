@@ -301,4 +301,39 @@ def test_no_match_shows_near_misses_and_how_much_to_relax():
     assert "L002" not in t                                    # 110만원은 원래 조건의 2배가 넘어 '아깝게 빠진 방'이 아님
     assert search(max_monthly=40, deal="월세")["display_text"] == t
     far = search(max_monthly=20, deal="월세")
-    assert far["near_misses"] == [] and "가장 많이 걸리는 조건: 월 고정비" in far["display_text"]
+    assert far["near_misses"] == [] and "가장 많이 걸리는 조건은 월 고정비" in far["display_text"]
+    assert "- 매달 60만원부터" in far["display_text"]          # 다른 조건은 그대로 둘 때 이 동네 최소값
+
+
+def test_no_match_two_conditions_relaxed_together():
+    r = search(max_monthly=40, deal="월세", must_options=["인덕션"], structures=["오픈형"])
+    assert r["count"] == 0
+    assert [(m["room_id"], m["condition"]) for m in r["near_misses"]] == [
+        ("L001", "월 고정비+옵션"), ("L006", "월 고정비+구조"), ("L003", "월 고정비+구조")]
+    assert r["near_misses"][0]["difference"] == "매달 내는 돈이 원하신 40만원보다 20만원 많아요 / 없는 옵션: 인덕션"
+    assert r["relax"] == [{"condition": "월 고정비+구조+옵션", "value": {"월 고정비": 65, "구조": None, "옵션": None},
+                           "count": 4, "text": "구조는 따지지 않고 옵션 조건은 빼고 매달 내는 돈은 65만원까지 넓히면"}]
+    t = r["display_text"]
+    assert "조건 두 가지가 조금씩 다른 방" in t and t.endswith("어떤 조건을 조정해 볼까요?")
+    assert search(max_monthly=40, deal="월세", must_options=["인덕션"], structures=["오픈형"])["display_text"] == t
+
+
+def test_no_match_keeps_budget_first():
+    # 거리 1분·복층은 어느 방도 2배 안에 못 들어온다 → 보증금·월 고정비는 맞는 방을 가장 가까운 순으로
+    r = search(place="홍대", max_deposit=500, max_monthly=60, deal="월세", structures=["복층형"], max_trip_min=1)
+    assert r["count"] == 0 and r["near_misses"]
+    assert all(m["deposit_manwon"] <= 500 and m["monthly_fixed_manwon"] <= 60 for m in r["near_misses"])
+    assert "보증금·매달 내는 돈은 맞고 다른 조건이 가장 가까운 방" in r["display_text"]
+    assert [(m["room_id"], m["condition"]) for m in r["near_misses"]] == [
+        ("L001", "거리+구조"), ("L006", "거리+구조"), ("L004", "거리+구조+반지하·옥탑")]   # 덜 벗어난 방부터
+    assert r["relax"][0]["condition"] == "거리+구조+반지하·옥탑" and r["relax"][0]["count"] == 3
+
+
+def test_no_match_high_deposit_note_and_particle():
+    r = search(deal="전세", max_trip_min=10)
+    assert [m["room_id"] for m in r["near_misses"]] == ["L005"]
+    assert "보증금이 5,000만원 넘는 방(반전세)이 섞여 있어요" in r["display_text"]
+    far = search(deal="전세", max_trip_min=1)
+    assert "가장 많이 걸리는 조건은 거리, 거래 유형이에요" in far["display_text"]
+    from zipfit.search import ieyo
+    assert [ieyo(w) for w in ("거리", "보증금", "월 고정비", "반지하·옥탑")] == ["거리예요", "보증금이에요", "월 고정비예요", "반지하·옥탑이에요"]
