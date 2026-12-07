@@ -229,3 +229,76 @@ def test_parent_card_link_roundtrip_and_page(monkeypatch):
     monkeypatch.setenv("KAKAO_JS_KEY", "js</script>key")
     page2 = share.card_html(r, back)
     assert "js</script>key" not in page2 and "js\\u003c/script>key" in page2 and "\"sdk\": \"2.8.5\"" in page2 and "kakao_js_sdk/" in page2
+
+
+def test_category_words_are_not_specific_places():
+    from zipfit import nearby
+    assert nearby.category_of("헬스장").name == "헬스장"
+    assert nearby.category_of("신촌 헬스장 근처").name == "헬스장"
+    assert nearby.category_of("가까운 빨래방").name == "코인세탁방"
+    assert nearby.category_of("편의점").facility == "편의점"
+    for q in ["신촌역", "연세대", "스타벅스 신촌점", "헬스장 스타벅스", "", None]:
+        assert nearby.category_of(q) is None
+
+
+def test_search_near_any_gym_uses_nearest_one(monkeypatch):
+    """'헬스장'이면 헬스장 한 곳이 아니라 방마다 가장 가까운 헬스장. 45곳이 넘는 구역은 4등분해서 다시 찾는다."""
+    from zipfit import kakao, nearby
+    monkeypatch.setenv("KAKAO_REST_API_KEY", "k")
+    gyms = [("짐A", 37.5636, 126.9333), ("짐B", 37.5572, 126.9411), ("요가C", 37.5552, 126.9222)]
+    gyms += [(f"헬스{i:02d}", 37.30 + (i % 6) * 0.05, 126.60 + (i // 6) * 0.03) for i in range(60)]   # 매물에서 먼 곳(구역을 쪼개게 만든다)
+    calls = []
+
+    async def fake_get(path, params):
+        assert path == kakao.KEYWORD and params["query"] == "헬스장"
+        x1, y1, x2, y2 = map(float, params["rect"].split(","))
+        inside = [g for g in gyms if x1 <= g[2] <= x2 and y1 <= g[1] <= y2]
+        calls.append(params["rect"])
+        page = int(params["page"])
+        docs = [{"id": n, "place_name": n, "x": str(lng), "y": str(lat),
+                 "category_name": "스포츠,레저 > 스포츠시설 > " + ("요가" if n.startswith("요가") else "헬스클럽")}
+                for n, lat, lng in inside[(page - 1) * 15: page * 15]]
+        return {"meta": {"total_count": len(inside), "is_end": page * 15 >= len(inside)}, "documents": docs}
+    monkeypatch.setattr(kakao, "get", fake_get)
+    monkeypatch.setattr(kakao, "trip", lambda a, b: _async_none())
+    monkeypatch.setattr(nearby, "MARGIN_DEG", 0.4)    # 먼 곳까지 범위에 넣어 쪼개기를 시험
+    a = search(place="헬스장", max_monthly=70, deal="월세")
+    b = search(place="헬스장", max_monthly=70, deal="월세")
+    assert a["display_text"] == b["display_text"] and a["nearby"]["places_found"] == 62   # 요가원은 업종이 달라 뺌
+    assert len(calls) // 2 > 1                                                             # 구역을 나눠 찾음
+    assert a["place"] == "가까운 헬스장" and "가장 가까운 헬스장 짐" in a["display_text"]
+    assert {i["nearest"] for i in a["items"]} <= {"짐A", "짐B"}
+    l001 = [i for i in a["items"] if i["room_id"] == "L001"]
+    assert not l001 or l001[0]["nearest"] == "짐A"
+
+
+async def _async_none():
+    return None
+
+
+def test_search_facility_word_uses_room_data(monkeypatch):
+    monkeypatch.delenv("KAKAO_REST_API_KEY", raising=False)
+    r = search(place="편의점", deal="월세")
+    assert r["ok"] and r["nearby"]["source"] == "rooms" and "편의점까지 도보" in r["display_text"]
+
+
+def test_jeonse_hidden_without_deposit_limit():
+    r = search()
+    assert "L005" not in [i["room_id"] for i in r["items"]] and r["hidden_jeonse"] >= 1
+    assert "보증금 5,000만원 이상인 방(전세 포함)도" in r["display_text"]
+    r2 = search(max_deposit=10000)
+    assert r2["hidden_jeonse"] == 0 and "이상인 방" not in r2["display_text"]
+
+
+def test_no_match_shows_near_misses_and_how_much_to_relax():
+    r = search(max_monthly=40, deal="월세")
+    assert r["count"] == 0
+    assert [m["room_id"] for m in r["near_misses"]] == ["L001", "L006", "L003"]   # 덜 벗어난 순, 같은 방(L007)은 한 번
+    assert r["near_misses"][0]["difference"] == "매달 내는 돈이 원하신 40만원보다 20만원 많아요"
+    assert r["relax"][0] == {"condition": "월 고정비", "value": 65, "count": 4, "text": "매달 65만원까지 올리면"}
+    t = r["display_text"]
+    assert "조건 하나만 조금 다른 방" in t and "- 매달 65만원까지 올리면 → 4곳" in t and t.endswith("어떤 조건을 조정해 볼까요?")
+    assert "L002" not in t                                    # 110만원은 원래 조건의 2배가 넘어 '아깝게 빠진 방'이 아님
+    assert search(max_monthly=40, deal="월세")["display_text"] == t
+    far = search(max_monthly=20, deal="월세")
+    assert far["near_misses"] == [] and "가장 많이 걸리는 조건: 월 고정비" in far["display_text"]

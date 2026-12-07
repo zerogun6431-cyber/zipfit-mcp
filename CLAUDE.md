@@ -24,7 +24,7 @@ Be My Agent 빌더 Agent '집핏 ZipFit' (slug zipfit, 변경 불가)
 ## 도구 7개 (server.py)
 | 단계 | 도구 | 파일 |
 |---|---|---|
-| 1 방 찾기 | `search_rooms`, `get_room` | zipfit/search.py, places.py, kakao.py |
+| 1 방 찾기 | `search_rooms`, `get_room` | zipfit/search.py, places.py, nearby.py(시설 종류 '헬스장' 등), kakao.py |
 | 1·2 가격 | `compare_market_price` | zipfit/market.py, public_data.py |
 | 2 계약 전 점검 + 부모님 카드 | `precheck_contract` (address 주면 건축물대장 자동 조회) | zipfit/precheck.py |
 | 3 계약서 | `draft_special_terms` | zipfit/terms.py |

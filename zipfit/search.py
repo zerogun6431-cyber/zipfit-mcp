@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import math
 import os
 import urllib.parse
 from dataclasses import dataclass
@@ -12,14 +13,15 @@ from typing import Any
 
 import asyncio
 
-from . import kakao
-from .places import Place, commute, haversine_km, resolve
+from . import kakao, nearby
+from .places import Place, commute, haversine_km, resolve, walk_minutes
 from .rooms import FACILITY_KINDS, Room, RoomStore
 
 WEB_APP_URL = os.environ.get("ZIPFIT_WEB_URL", "https://zipfit-mcp.vercel.app/app")
 KEY_OPTIONS = ["에어컨", "냉장고", "세탁기", "침대", "책상", "옷장", "인덕션", "가스레인지", "전자레인지"]
 DEFAULT_FACILITIES = ["편의점", "지하철역", "버스정류장"]
 STALE_DAYS = 30
+HIGH_DEPOSIT = 5000  # 만원. 보증금 한도를 모를 때 따로 안내하는 기준(전세·반전세)
 DEPOSIT_MONTHLY_RATE = 0.004  # 순위 계산용: 보증금 1,000만원 ≈ 매달 4만원(연 4.8%)의 부담으로 본다
 
 WEIGHTS = {
@@ -85,6 +87,8 @@ class Candidate:
     cond: float
     score: float = 0.0
     parts: dict | None = None
+    near_name: str | None = None          # 시설 종류로 찾을 때 가장 가까운 시설
+    near_to: tuple[float, float] | None = None
 
 
 def _life_minutes(r: Room, kinds: list[str]) -> float:
@@ -126,13 +130,16 @@ def cautions(r: Room, today: date) -> list[str]:
     return out
 
 
-def _reasons(c: Candidate, pool: list[Candidate], place: Place | None, life_kinds: list[str]) -> list[str]:
+def _reasons(c: Candidate, pool: list[Candidate], where: str | None, life_kinds: list[str]) -> list[str]:
     r, out = c.room, []
     costs = sorted(x.room.monthly_fixed for x in pool)
-    if r.monthly_fixed <= costs[len(costs) // 3]:
-        out.append(f"월 고정비 {money(r.monthly_fixed)}으로 후보 중 저렴한 편")
-    if c.trip and place and c.parts and c.parts.get("dist", 0) >= 0.7:
-        out.append(f"후보 중 {place.name}에 가까운 편")
+    if r.deal == "전세":
+        out.append(f"전세라 매달 내는 돈은 관리비 {money(r.monthly_fixed)}(보증금 {money(r.deposit)})")
+    elif r.monthly_fixed <= costs[len(costs) // 3]:
+        dep = f"(보증금 {money(r.deposit)})" if r.deposit >= HIGH_DEPOSIT else ""
+        out.append(f"월 고정비 {money(r.monthly_fixed)}으로 후보 중 저렴한 편{dep}")
+    if c.trip and where and c.parts and c.parts.get("dist", 0) >= 0.7 and c.trip.get("minutes", 99) <= 15:
+        out.append(f"후보 중 {where}에 가까운 편")
     near =[f"{k} {r.facilities[k]}분" for k in life_kinds if k in r.facilities and r.facilities[k] <= 3]
     if near:
         out.append("가까운 시설: " + ", ".join(near[:3]))
@@ -144,6 +151,46 @@ def _reasons(c: Candidate, pool: list[Candidate], place: Place | None, life_kind
     if len(have) == 3:
         out.append("침대·책상·옷장 기본 제공")
     return out[:3]
+
+
+MAX_MISS_REL = 1.0   # '아깝게 빠진 방': 원하신 값보다 최대 2배(보증금 300 → 600, 월 50 → 100, 10분 → 20분)까지만
+CONDITION_ORDER = ["보증금", "월 고정비", "거리", "입주일", "구조", "옵션", "반지하·옥탑", "거래 유형"]
+
+
+def _round_up(v: float, step: int) -> int:
+    return int(math.ceil(v / step) * step)
+
+
+def _price_line(r: Room) -> str:
+    price = (f"전세 {money(r.deposit)}" if r.deal == "전세" else
+             f"보증금 {r.deposit:,} / 월세 {r.rent:,}") + (f" / 관리비 {r.maint:,}" if r.maint is not None else " / 관리비 미확인")
+    return f"   {price} (만원) → 매달 {money(r.monthly_fixed)}" + ("" if r.maint is not None else " + 관리비")
+
+
+def _move_text(trip: dict | None, where: str | None, facility: str | None = None) -> str | None:
+    """'연세대학교까지 도보 4분', '가장 가까운 헬스장 ○○까지 도보 1분', '편의점까지 도보 1분'."""
+    if not trip:
+        return None
+    if facility:
+        return f"{facility}까지 {trip['text']}"
+    return f"{where}까지 {trip['text']}" if where else trip["text"]
+
+
+def _sub_line(r: Room, move: str | None) -> str:
+    sub = [x for x in [move, r.floor_text,
+                       f"{r.pyeong:g}평" if r.pyeong else None, f"입주 {r.move_in_text}" if r.move_in_text else None] if x]
+    return "   " + " · ".join(sub)
+
+
+@dataclass
+class Miss:
+    """조건 하나만 안 맞는 방: 얼마나 벗어났는지(rel, 작을수록 아깝다)와 설명."""
+    cond: str
+    room: Room
+    move: str | None   # 이동 문구('도보 약 4분(연세대학교)')
+    rel: float
+    text: str
+    need: Any = None   # 이 방이 들어오려면 필요한 값(보증금·월 고정비·분·날짜)
 
 
 async def search_rooms(store: RoomStore, *, place: str | None, max_deposit: int | None, max_monthly: int | None,
@@ -158,17 +205,34 @@ async def search_rooms(store: RoomStore, *, place: str | None, max_deposit: int 
         dongs.setdefault(r.dong, []).append(r)
     centroids = {d: (sum(x.lat for x in rs) / len(rs), sum(x.lng for x in rs) / len(rs)) for d, rs in dongs.items()}
 
+    # 장소: 학교·역·동·주소 같은 한 곳(pl) 또는 '헬스장'처럼 시설 종류(cat)
     pl: Place | None = None
-    if place:
+    cat = nearby.category_of(place)
+    cat_places: list[dict[str, Any]] | None = None
+    if place and cat is None:
         pl = await resolve(place, centroids)
         if pl is None:
             return {"ok": False, "error": "place_not_found",
                     "display_text": (f"'{place}' 위치를 찾지 못했어요. 학교·역·동 이름으로 다시 알려 주세요. "
                                      "예: 연세대, 이대, 서강대, 홍대, 신촌역, 창천동")}
+    elif cat is not None and cat.facility is None:
+        if not kakao.enabled():
+            return {"ok": False, "error": "place_not_found",
+                    "display_text": f"{cat.name} 위치는 카카오맵 연결이 있어야 찾을 수 있어요. 학교·역·동 이름으로 알려 주세요."}
+        try:
+            cat_places = await nearby.find_places(cat, rooms)
+        except Exception:  # noqa: BLE001
+            return {"ok": False, "error": "kakao_error",
+                    "display_text": f"지금 {cat.name} 위치를 불러오지 못했어요. 잠시 뒤 다시 물어봐 주세요."}
+        if not cat_places:
+            return {"ok": False, "error": "place_not_found", "display_text": f"신촌·홍대권에서 {cat.name}을(를) 찾지 못했어요."}
+    where_label = pl.name if pl else (cat.name if cat else None)   # '○○에 가까운 편', '(○○)'
 
     focus = FOCUS_ALIASES.get(focus, focus)
     w = WEIGHTS.get(focus, WEIGHTS["균형"])
-    life_kinds = [k for k in (facilities or []) if k in FACILITY_KINDS] or DEFAULT_FACILITIES
+    life_kinds = [k for k in (facilities or []) if k in FACILITY_KINDS] or list(DEFAULT_FACILITIES)
+    if cat and cat.facility and cat.facility not in life_kinds:
+        life_kinds.insert(0, cat.facility)
     mi_limit = None
     if move_in_by:
         try:
@@ -177,40 +241,93 @@ async def search_rooms(store: RoomStore, *, place: str | None, max_deposit: int 
             mi_limit = None
     deal = None if deal in (None, "", "상관없음", "무관") else deal
     want_struct = [s for s in (structures or []) if s]
+    # 거래 유형도 보증금도 말하지 않았으면 전세·고액 보증금 방은 따로 안내만: 보증금이 크면 매달 내는 돈이 적어
+    # '저렴한 방'으로 1위에 오르는데, 보증금 한도를 모르는 채로 추천하면 오해를 산다
+    hide_jeonse = deal is None and max_deposit is None
+
+    def locate(r: Room) -> tuple[float | None, dict | None, str | None, tuple[float, float] | None]:
+        """(점수용 거리 km, 이동 정보, 가장 가까운 시설 이름, 그 좌표)."""
+        if pl is not None:
+            km = haversine_km(pl.lat, pl.lng, r.lat, r.lng)
+            return km, commute(km), None, None
+        if cat is not None and cat.facility:
+            m = r.facilities.get(cat.facility)
+            if m is None:
+                return None, None, None, None
+            return m / 12.0, {"mode": "도보", "minutes": m, "text": f"도보 {m}분"}, None, None
+        if cat_places:
+            got = nearby.nearest(r, cat_places)
+            if got:
+                km, near = got
+                mins = walk_minutes(km)
+                return km, {"mode": "도보", "minutes": mins, "text": f"도보 약 {mins}분"}, near["name"], (near["lat"], near["lng"])
+        return None, None, None, None
 
     rejected = {"보증금": 0, "월 고정비": 0, "거래 유형": 0, "구조": 0, "옵션": 0, "거리": 0, "입주일": 0, "반지하·옥탑": 0}
+    any_fail = dict.fromkeys(rejected, 0)
+    misses: list[Miss] = []
+    hidden_jeonse = 0
     pool: list[Candidate] = []
     for r in rooms:
-        km = haversine_km(pl.lat, pl.lng, r.lat, r.lng) if pl else None
-        trip = commute(km) if km is not None else None
+        km, trip, near_name, near_to = locate(r)
+        missing_opts = [o for o in (must_options or []) if o not in r.options]
         checks = [
             ("보증금", max_deposit is None or r.deposit <= max_deposit),
             ("월 고정비", max_monthly is None or r.monthly_fixed <= max_monthly),
             ("거래 유형", deal is None or r.deal == deal),
             ("구조", not want_struct or any(s.replace(" 원룸", "") in r.structure for s in want_struct)),
-            ("옵션", not must_options or all(o in r.options for o in must_options)),
-            ("거리", max_trip_min is None or trip is None or trip["minutes"] <= max_trip_min),
+            ("옵션", not missing_opts),
+            ("거리", max_trip_min is None or (trip["minutes"] <= max_trip_min if trip else pl is None and cat is None)),
             ("입주일", mi_limit is None or r.move_in_date is None or r.move_in_date <= mi_limit),
             ("반지하·옥탑", (include_semi_basement or not r.semi_basement) and (include_rooftop or not r.rooftop)),
         ]
         failed = [k for k, ok in checks if not ok]
-        if failed:
-            if len(failed) == 1:
-                rejected[failed[0]] += 1
+        if hide_jeonse and (r.deal == "전세" or r.deposit >= HIGH_DEPOSIT):
+            hidden_jeonse += 0 if failed else 1
             continue
-        pool.append(Candidate(r, km, trip, _life_minutes(r, life_kinds), _cond(r)))
+        where = f"가장 가까운 {cat.name} {near_name}" if near_name else where_label
+        move = _move_text(trip, where, cat.name if cat and cat.facility else None)
+        if failed:
+            for k in failed:
+                any_fail[k] += 1
+            if len(failed) == 1:
+                k = failed[0]
+                rejected[k] += 1
+                if k == "보증금":
+                    gap = r.deposit - max_deposit
+                    misses.append(Miss(k, r, move, gap / max(max_deposit, 100),
+                                       f"보증금이 원하신 {money(max_deposit)}보다 {money(gap)} 많아요", r.deposit))
+                elif k == "월 고정비":
+                    gap = r.monthly_fixed - max_monthly
+                    misses.append(Miss(k, r, move, gap / max(max_monthly, 10),
+                                       f"매달 내는 돈이 원하신 {money(max_monthly)}보다 {money(gap)} 많아요", r.monthly_fixed))
+                elif k == "거리" and trip:
+                    gap = trip["minutes"] - max_trip_min
+                    misses.append(Miss(k, r, move, gap / max(max_trip_min, 5),
+                                       f"{where_label}까지 {trip['text'].replace(' 약', '')}이라 원하신 {max_trip_min}분보다 {gap}분 더 걸려요",
+                                       trip["minutes"]))
+                elif k == "입주일" and r.move_in_date and mi_limit:
+                    days = (r.move_in_date - mi_limit).days
+                    misses.append(Miss(k, r, move, days / 30,
+                                       f"입주가 {r.move_in_date.isoformat()} 이후라 원하신 날짜보다 {days}일 늦어요", r.move_in_date))
+                elif k == "옵션":
+                    misses.append(Miss(k, r, move, 0.5 * len(missing_opts), "없는 옵션: " + ", ".join(missing_opts)))
+                elif k == "구조":
+                    misses.append(Miss(k, r, move, 1.0, f"구조가 {r.structure}이에요"))
+                elif k == "반지하·옥탑":
+                    misses.append(Miss(k, r, move, 1.0, "반지하예요" if r.semi_basement else "옥탑방이에요"))
+                elif k == "거래 유형":
+                    misses.append(Miss(k, r, move, 1.0, f"{r.deal} 매물이에요"))
+            continue
+        c = Candidate(r, km, trip, _life_minutes(r, life_kinds), _cond(r))
+        c.near_name, c.near_to = near_name, near_to
+        pool.append(c)
+
+    jeonse_note = (f"보증금 {money(HIGH_DEPOSIT)} 이상인 방(전세 포함)도 {hidden_jeonse}곳 있어요. 보려면 보증금 한도를 알려 주세요."
+                   if hide_jeonse and hidden_jeonse else None)
 
     if not pool:
-        blocker = max(rejected.items(), key=lambda kv: kv[1])
-        hint = ""
-        if blocker[1] > 0:
-            hint = f" '{blocker[0]}' 조건만 풀면 {blocker[1]}곳이 더 나와요."
-            if blocker[0] == "월 고정비" and max_monthly is not None:
-                hint += " 월 고정비 상한을 조금 올려 볼까요?"
-            elif blocker[0] == "보증금" and max_deposit is not None:
-                hint += " 보증금을 부모님과 다시 상의해 볼 수도 있어요."
-        return {"ok": True, "count": 0, "items": [], "rejected_single_reason": rejected,
-                "display_text": f"조건에 딱 맞는 방이 지금은 없어요.{hint}"}
+        return _no_match(misses, rejected, any_fail, pl, where_label, max_deposit, max_monthly, max_trip_min, jeonse_note)
 
     def cost_basis(r: Room) -> float:
         return r.monthly_fixed + r.deposit * DEPOSIT_MONTHLY_RATE
@@ -238,8 +355,9 @@ async def search_rooms(store: RoomStore, *, place: str | None, max_deposit: int 
             break
 
     real_trips = False
-    if pl is not None and kakao.enabled():  # 추천한 방만 카카오맵으로 실제 경로 시간을 조회(저장하지 않음)
-        results = await asyncio.gather(*(kakao.trip((c.room.lat, c.room.lng), (pl.lat, pl.lng)) for c in top),
+    targets = [(pl.lat, pl.lng) if pl else c.near_to for c in top]
+    if kakao.enabled() and any(targets):  # 추천한 방만 카카오맵으로 실제 경로 시간을 조회(저장하지 않음)
+        results = await asyncio.gather(*(kakao.trip((c.room.lat, c.room.lng), t) if t else _none() for c, t in zip(top, targets)),
                                        return_exceptions=True)
         for c, t in zip(top, results):
             if isinstance(t, dict):
@@ -247,23 +365,20 @@ async def search_rooms(store: RoomStore, *, place: str | None, max_deposit: int 
                 real_trips = True
 
     items, lines = [], []
-    head = f"{pl.name} 기준으로 " if pl else ""
+    head = f"{pl.name} 기준으로 " if pl else (f"가까운 {cat.name} 기준으로 " if cat else "")
     lines.append(f"{head}조건에 맞는 방 {len(pool)}곳 중 {len(top)}곳을 골랐어요." if len(pool) > len(top)
                  else f"{head}조건에 맞는 방 {len(pool)}곳을 찾았어요.")
     for i, c in enumerate(top, 1):
         r = c.room
-        why = _reasons(c, pool, pl, life_kinds)
+        why = _reasons(c, pool, where_label, life_kinds)
         warn = cautions(r, today)
         if max_trip_min is not None and c.trip and c.trip.get("source") == "kakao" and c.trip["minutes"] > max_trip_min:
             warn.insert(0, f"실제 경로로는 {c.trip['minutes']}분이라 원하신 {max_trip_min}분보다 길어요")
-        price = (f"전세 {money(r.deposit)}" if r.deal == "전세" else
-                 f"보증금 {r.deposit:,} / 월세 {r.rent:,}") + (f" / 관리비 {r.maint:,}" if r.maint is not None else " / 관리비 미확인")
         lines.append("")
         lines.append(f"{i}) {r.title} · {r.id}")
-        lines.append(f"   {price} (만원) → 매달 {money(r.monthly_fixed)}" + ("" if r.maint is not None else " + 관리비"))
-        sub = [x for x in [c.trip["text"] + f"({pl.name})" if c.trip and pl else None, r.floor_text,
-                           f"{r.pyeong:g}평" if r.pyeong else None, f"입주 {r.move_in_text}" if r.move_in_text else None] if x]
-        lines.append("   " + " · ".join(sub))
+        lines.append(_price_line(r))
+        where = f"가장 가까운 {cat.name} {c.near_name}" if c.near_name else where_label
+        lines.append(_sub_line(r, _move_text(c.trip, where, cat.name if cat and cat.facility else None)))
         if why:
             lines.append("   좋은 점: " + " / ".join(why))
         if warn:
@@ -271,20 +386,101 @@ async def search_rooms(store: RoomStore, *, place: str | None, max_deposit: int 
         items.append({
             "rank": i, "room_id": r.id, "title": r.title, "deal": r.deal, "deposit_manwon": r.deposit,
             "rent_manwon": r.rent, "maint_manwon": r.maint, "monthly_fixed_manwon": r.monthly_fixed,
-            "trip": c.trip, "floor": r.floor_text, "pyeong": r.pyeong, "move_in": r.move_in_text,
+            "trip": c.trip, "nearest": c.near_name, "floor": r.floor_text, "pyeong": r.pyeong, "move_in": r.move_in_text,
             "score": c.score, "score_parts": {k: round(v, 3) for k, v in c.parts.items()},
             "reasons": why, "cautions": warn,
         })
+    if jeonse_note:
+        lines.append("")
+        lines.append(jeonse_note)
     link = map_link(pl, [c.room.id for c in top], [c.room for c in top])
     lines.append("")
     lines.append(f"지도에서 보기: {link}")
     dd = max((r.data_date for r in rooms if r.data_date), default=None)
     if dd:
-        how = "카카오맵 실시간 경로 기준" if real_trips else "직선거리로 추정"
-        lines.append(f"(매물 정보 {dd.isoformat()} 기준 · 이동 시간은 {how})")
-    return {"ok": True, "count": len(pool), "focus": focus, "place": pl.name if pl else None,
-            "trip_source": "kakao" if real_trips else "estimate",
+        if cat and cat.facility:
+            how = f"{cat.name}까지 시간은 매물 정보 기준"
+        else:
+            how = "이동 시간은 " + ("카카오맵 실시간 경로 기준" if real_trips else "직선거리로 추정")
+        lines.append(f"(매물 정보 {dd.isoformat()} 기준 · {how})")
+    return {"ok": True, "count": len(pool), "focus": focus, "place": pl.name if pl else (f"가까운 {cat.name}" if cat else None),
+            "nearby": {"category": cat.name, "places_found": len(cat_places or []),
+                       "source": "rooms" if cat.facility else "kakao"} if cat else None,
+            "trip_source": "kakao" if real_trips else "estimate", "hidden_jeonse": hidden_jeonse if hide_jeonse else 0,
             "items": items, "map_link": link, "display_text": "\n".join(lines)}
+
+
+async def _none() -> None:
+    return None
+
+
+def _no_match(misses: list[Miss], rejected: dict[str, int], any_fail: dict[str, int], pl: Place | None,
+              where_label: str | None, max_deposit: int | None, max_monthly: int | None, max_trip_min: int | None,
+              jeonse_note: str | None) -> dict[str, Any]:
+    """조건을 다 만족하는 방이 없을 때: 하나만 아깝게 벗어난 방과, 조건별로 얼마나 풀면 몇 곳이 나오는지."""
+    order = {k: i for i, k in enumerate(CONDITION_ORDER)}
+    lines = ["조건에 딱 맞는 방은 지금 없어요."]
+    # 거래 유형(월세라고 했는데 전세)은 보증금 규모가 달라 '아깝게 빠진 방'으로 보지 않는다
+    misses = [m for m in misses if m.rel <= MAX_MISS_REL and m.cond != "거래 유형"]
+    near: list[Miss] = []
+    for m in sorted(misses, key=lambda m: (round(m.rel, 6), m.room.monthly_fixed, m.room.id)):
+        if any(is_duplicate(m.room, x.room) for x in near):
+            continue
+        near.append(m)
+        if len(near) >= 3:
+            break
+
+    relax: list[dict[str, Any]] = []
+    by_cond: dict[str, list[Miss]] = {}
+    for m in misses:
+        by_cond.setdefault(m.cond, []).append(m)
+    for k, ms in by_cond.items():
+        if k in ("보증금", "월 고정비", "거리", "입주일") and all(m.need is not None for m in ms):
+            needs = sorted(m.need for m in ms)
+            target = needs[min(3, len(needs)) - 1]   # 적어도 3곳(없으면 있는 만큼)이 들어오는 값
+            if k == "보증금":
+                target = _round_up(target, 1000 if target >= 10000 else 100)
+                label = f"보증금 {money(target)}까지 올리면"
+            elif k == "월 고정비":
+                target = _round_up(target, 5)
+                label = f"매달 {money(target)}까지 올리면"
+            elif k == "거리":
+                target = _round_up(target, 5)
+                label = f"{where_label}까지 {target}분 거리까지 넓히면"
+            else:
+                label = f"입주일을 {target.isoformat()}까지 늦추면"
+            n = sum(1 for m in ms if m.need <= target)
+            relax.append({"condition": k, "value": target.isoformat() if isinstance(target, date) else target,
+                          "count": n, "text": label})
+        else:
+            label = {"구조": "구조를 따지지 않으면", "옵션": "옵션 조건을 빼면", "반지하·옥탑": "반지하·옥탑도 괜찮으면",
+                     "거래 유형": "월세·전세 상관없으면"}.get(k, f"'{k}' 조건을 빼면")
+            relax.append({"condition": k, "value": None, "count": len(ms), "text": label})
+    relax.sort(key=lambda x: (-x["count"], order.get(x["condition"], 99)))
+    relax = relax[:4]
+
+    if near:
+        lines[0] += " 조건 하나만 조금 다른 방을 골랐어요."
+        for i, m in enumerate(near, 1):
+            lines += ["", f"{i}) {m.room.title} · {m.room.id}", _price_line(m.room), _sub_line(m.room, m.move),
+                      f"   다른 점: {m.text}"]
+    if relax:
+        lines += ["", "조건을 이만큼 풀면 볼 수 있어요"]
+        lines += [f"- {x['text']} → {x['count']}곳" for x in relax]
+    else:
+        top2 = sorted(((k, v) for k, v in any_fail.items() if v), key=lambda kv: (-kv[1], order.get(kv[0], 99)))[:2]
+        if top2:
+            lines += ["", "원하신 조건과 차이가 큰 방만 있어요. 가장 많이 걸리는 조건: "
+                      + ", ".join(f"{k}({v}곳)" for k, v in top2)]
+    if jeonse_note:
+        lines += ["", jeonse_note]
+    if near:
+        lines += ["", f"지도에서 보기: {map_link(pl, [m.room.id for m in near], [m.room for m in near])}"]
+    lines += ["", "어떤 조건을 조정해 볼까요?" if relax or near else "조건을 조금 바꿔서 다시 찾아볼까요?"]
+    return {"ok": True, "count": 0, "items": [], "rejected_single_reason": rejected,
+            "near_misses": [{"room_id": m.room.id, "title": m.room.title, "condition": m.cond, "difference": m.text,
+                             "monthly_fixed_manwon": m.room.monthly_fixed, "deposit_manwon": m.room.deposit} for m in near],
+            "relax": relax, "display_text": "\n".join(lines)}
 
 
 async def room_detail(store: RoomStore, room_id: str, place: str | None = None,

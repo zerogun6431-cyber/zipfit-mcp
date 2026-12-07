@@ -56,7 +56,9 @@ async def _guard(coro):
 
 @mcp.tool(name="search_rooms")
 async def search_rooms_tool(
-    place: Annotated[str | None, Field(description="매일 가는 곳(학교·역·동). 예: '연세대', '이대', '홍대입구역', '창천동'. 모르면 비움")] = None,
+    place: Annotated[str | None, Field(description="매일 가는 곳(학교·역·동). 예: '연세대', '이대', '홍대입구역', '창천동'. "
+                                                    "'헬스장'·'도서관'·'스터디카페'·'코인세탁방'·'편의점'처럼 시설 종류를 넣으면 "
+                                                    "방마다 가장 가까운 그 시설을 기준으로 찾는다. 모르면 비움")] = None,
     max_deposit_manwon: Annotated[int | None, Field(description="보증금 상한(만원). 부모님이 지원 가능한 금액 포함. 예: 1000")] = None,
     max_monthly_manwon: Annotated[int | None, Field(description="매달 낼 수 있는 상한(만원) = 월세+관리비. 예: 70")] = None,
     deal: Annotated[str | None, Field(description="'월세' / '전세' / 비움(상관없음)")] = None,
@@ -72,7 +74,8 @@ async def search_rooms_tool(
 ) -> dict[str, Any]:
     """[1단계 방 찾기] 신촌·홍대권 매물에서 조건에 맞는 방을 골라 정해진 점수식으로 순위를 매긴다.
     같은 조건이면 항상 같은 결과가 나온다. display_text는 카톡에 그대로 보여 줄 문장이고, map_link는 집핏 지도에서
-    추천 방을 번호로 보여 주는 링크다. 결과가 0개면 어떤 조건을 풀면 되는지 알려 준다."""
+    추천 방을 번호로 보여 주는 링크다. 결과가 0개면 조건 하나만 조금 벗어난 방(near_misses)과 조건별로 얼마나 풀면
+    몇 곳이 나오는지(relax)를 알려 준다. 거래 유형·보증금 한도를 둘 다 말하지 않으면 보증금 5,000만원 이상(전세 포함)은 따로 안내만 한다."""
     return await _guard(search_rooms(
         store, place=place, max_deposit=max_deposit_manwon, max_monthly=max_monthly_manwon, deal=deal,
         structures=structures, must_options=must_options, max_trip_min=max_trip_min, move_in_by=move_in_by,

@@ -47,8 +47,14 @@ def place_names(dongs: Iterable[str] = ()) -> list[str]:
     return sorted(names, key=lambda s: (-len(s), s))
 
 
+def category_words() -> list[str]:
+    """'헬스장 가까운 방'처럼 시설 종류로 물을 때 알아볼 말(두 글자 이상, 긴 말부터). 학교·역 이름이 있으면 그쪽이 먼저."""
+    from .nearby import ALIASES as CATEGORY_ALIASES
+    return sorted((w for w in CATEGORY_ALIASES if len(w) >= 2), key=lambda s: (-len(s), s))
+
+
 def app_html(dongs: Iterable[str] = ()) -> str:
-    cfg = {"kakaoKey": js_key(), "sdk": KAKAO_SDK_VERSION, "places": place_names(dongs)}
+    cfg = {"kakaoKey": js_key(), "sdk": KAKAO_SDK_VERSION, "places": place_names(dongs), "categories": category_words()}
     return APP_HTML.replace("__CONFIG__", json.dumps(cfg, ensure_ascii=False).replace("<", "\\u003c"))  # <script> 안에서 안전하게
 
 
@@ -326,7 +332,9 @@ function linkify(t) { return esc(t).replace(/https?:\/\/[^\s)]+/g, u => `<a href
 function parse(text) {
   const t = text.replace(/\s+/g, " ");
   const id = (t.match(/\bL\s?(\d{3})\b/i) || [])[1];
-  const place = CONFIG.places.find(n => t.replace(/\s/g, "").includes(n.replace(/\s/g, "")));
+  const flat = t.replace(/\s/g, "").toLowerCase();
+  const place = CONFIG.places.find(n => flat.includes(n.replace(/\s/g, ""))) ||
+                (CONFIG.categories || []).find(n => flat.includes(n));   // '헬스장 가까운 방' → 방마다 가장 가까운 헬스장
   const num = s => s == null ? null : parseFloat(s.replace(/,/g, ""));
   let dep = null, mon = null;
   const eok = t.match(/보증금\s*([\d.]+)\s*억/); if (eok) dep = Math.round(num(eok[1]) * 10000);
