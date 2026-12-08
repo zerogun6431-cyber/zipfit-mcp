@@ -1,7 +1,7 @@
 """빌더 운영 엔드포인트 시험용 채팅 페이지 (/chat).
 
 - 화면은 채팅만. 에이전트 답은 엔드포인트가 준 글을 그대로(마크다운 해석 없이) 보여 준다 — 심사위원이 보는 것과 같게.
-- 브라우저는 /api/chat 만 부르고, 서버가 빌더 엔드포인트를 대신 부른다. API 키는 Vercel 환경 변수 BMA_API_KEY 에만 둔다.
+- 브라우저는 /api/chat 만 부르고, 서버가 빌더 엔드포인트를 대신 부른다. API 키는 Vercel 환경 변수 BMA_API_KEY(또는 BMATEST_API_KEY)에만 둔다.
 - 대화마다 세션 ID를 새로 만들어 X-Session-Id 로 보낸다(같은 대화는 기억, '새 대화'는 처음부터).
 - CHAT_PASSCODE 를 넣어 두면 그 비밀번호를 아는 사람만 쓸 수 있다(토큰·사용료 보호).
 """
@@ -29,7 +29,7 @@ def _text(d) -> str | None:
 
 
 def call_agent(message: str, session_id: str) -> dict:
-    key = (os.environ.get("BMA_API_KEY") or "").strip()
+    key = (os.environ.get("BMA_API_KEY") or os.environ.get("BMATEST_API_KEY") or "").strip()
     if not key:
         return {"ok": False, "error": "서버에 BMA_API_KEY 가 없어요. Vercel 환경 변수에 넣고 다시 배포해 주세요."}
     body = json.dumps({"input_value": message, "input_type": "chat", "output_type": "chat",

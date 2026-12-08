@@ -406,6 +406,7 @@ def test_api_v2_check_endpoint(monkeypatch):
 def test_chat_page_and_relay(monkeypatch):
     monkeypatch.setenv("ZIPFIT_SIMPLE_MCP", "1")
     monkeypatch.delenv("BMA_API_KEY", raising=False)
+    monkeypatch.delenv("BMATEST_API_KEY", raising=False)
     monkeypatch.setenv("CHAT_PASSCODE", "pw")
     from starlette.testclient import TestClient
     import importlib, server as srv
