@@ -179,8 +179,10 @@ def test_web_app_v2_page(monkeypatch):
     monkeypatch.setenv("KAKAO_JS_KEY", 'k"</script>')
     html = webapp_v2.v2_html(["창천동"])
     assert "__CONFIG__" not in html and "</script>\"" not in html and '"kakaoKey": "k\\"\\u003c/script>"' in html
-    for word in ("부모님 점검사항", "중개사에게 문의", "비교함 담기", "이 방으로 진행", "서류 확인", "잔금·입주", "퇴실"):
+    for word in ("부모님 점검사항", "중개사에게 문의", "비교함 담기", "이 방으로 진행", "서류 확인", "잔금·전입신고"):
         assert word in html
+    for word in ("퇴실 통보", "수리 요청", "내용증명"):   # 집핏 범위는 계약을 무사히 마치는 것까지
+        assert word not in html
 
 
 def test_convert_db_row_and_snapshot_has_no_private_fields():

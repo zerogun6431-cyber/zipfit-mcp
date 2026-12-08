@@ -1,7 +1,8 @@
 """집핏 웹 개편안 (/v2): 매물 확정 전(탐색) / 확정 후(계약 진행) 두 화면.
 
 - 확정 전: 조건 입력 → search_rooms 추천(시세·주의 배지) → 매물 팝업(부모님 점검사항, 맞춤 중개사 문의, 비교함, 이 방으로 진행)
-- 확정 후: 고정된 방 카드 + 6단계(방 보러 가기 · 서류 확인 · 계약 · 잔금·입주 · 거주 · 퇴실) 체크리스트와 문서 시트
+- 확정 후: 고정된 방 카드 + 4단계(방 보러 가기 · 서류 확인 · 계약 · 잔금·전입신고) 체크리스트와 문서 시트.
+  집핏이 돕는 범위는 계약을 무사히 마치는 것(잔금 송금과 전입신고·확정일자)까지다. 거주·퇴실은 다루지 않는다.
 - 데이터는 기존 집핏 MCP 도구(/mcp)와 /api/rooms를 그대로 부른다. 진행 상태는 브라우저(localStorage)에만 둔다.
 - 맞춤 문의 질문 고르기와 부모님 점검사항 구성은 지금은 화면(JS)에서 만든다. 확정되면 MCP 도구로 옮긴다.
 """
@@ -232,9 +233,7 @@ const STEPS = [
   { key: "visit", name: "방 보러 가기", sub: "현장 확인" },
   { key: "docs", name: "서류 확인", sub: "등기부·건축물대장 점검" },
   { key: "contract", name: "계약", sub: "조건 정리·특약·서명" },
-  { key: "movein", name: "잔금·입주", sub: "송금·전입신고·사진" },
-  { key: "live", name: "거주", sub: "월세·수리·지원금" },
-  { key: "leave", name: "퇴실", sub: "통보·보증금 반환" },
+  { key: "movein", name: "잔금·전입신고", sub: "송금·전입신고·확정일자" },
 ];
 const STORE_KEY = "zipfit.v2";
 const S = {
@@ -242,7 +241,7 @@ const S = {
   results: [], place: null, active: null, searching: false,
   // 아래는 브라우저에 저장
   profile: { place: "연세대", dep: 1000, mon: 70, moveIn: "", months: 12, options: [], noBasement: true },
-  compare: [], confirmed: null, step: 0, checks: {}, dates: { contract: "", moveIn: "", payDay: "" }, precheck: null,
+  compare: [], confirmed: null, step: 0, checks: {}, dates: { contract: "", moveIn: "" }, precheck: null,
 };
 
 /* ---------- 공통 ---------- */
@@ -298,7 +297,6 @@ function days(a, b) { return Math.round((Date.parse(b) - Date.parse(a)) / 864e5)
 function today() { return ymd(new Date()); }
 function md(s) { return s ? `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}` : ""; }
 function ymd(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
-function addMonths(s, n) { const d = new Date(s + "T00:00:00"); d.setMonth(d.getMonth() + n); d.setDate(d.getDate() - 1); return ymd(d); }
 function ddayText(dateStr) { if (!dateStr) return ""; const n = days(today(), dateStr); return n > 0 ? `D-${n}` : n === 0 ? "D-DAY" : `D+${-n}`; }
 function priceLine(x) { return x.deal === "전세" ? `전세 ${money(x.deposit_manwon ?? x.deposit)}` : `보증금 ${money(x.deposit_manwon ?? x.deposit)} · 월세 ${money(x.rent_manwon ?? x.rent)}`; }
 
@@ -633,7 +631,7 @@ async function parentSheet(id) {
 function confirmRoom(id) {
   const d = S.details.get(id);
   sheet({ title: "이 방으로 진행할까요?", sub: "계약 진행 화면으로 바뀌어요. 언제든 다른 방으로 바꿀 수 있어요.",
-    body: `<p>확정하면 방 보러 가기 → 서류 확인 → 계약 → 잔금·입주 → 거주 → 퇴실까지 단계별로 할 일과 필요한 문서를 챙겨 드려요.</p>`,
+    body: `<p>확정하면 방 보러 가기 → 서류 확인 → 계약 → 잔금·전입신고까지, 계약을 무사히 마칠 때까지 단계별로 할 일과 필요한 문서를 챙겨 드려요.</p>`,
     foot: `<button class="btn sm" id="cf-ok">${esc(id)}로 진행</button>` });
   $("cf-ok").onclick = async () => {
     const dd = await (d || detail(id)), pin = S.byId.get(id) || {}, x = S.results.find(r => r.room_id === id);
@@ -645,10 +643,7 @@ function confirmRoom(id) {
 }
 
 /* ---------- 2. 확정 후: 계약 진행 ---------- */
-function stepDates() {
-  const end = S.dates.moveIn ? addMonths(S.dates.moveIn, +S.profile.months || 12) : "";
-  return { contract: S.dates.contract, movein: S.dates.moveIn, leave: end };
-}
+function stepDates() { return { contract: S.dates.contract, movein: S.dates.moveIn }; }
 function checklist(stepKey, d) {
   const opts = parseList(d && d["옵션"]);
   const L = {
@@ -660,16 +655,14 @@ function checklist(stepKey, d) {
       opts.some(o => !APPLIANCES.includes(o)) ? [`${opts.filter(o => !APPLIANCES.includes(o)).join("·")} 상태 확인`, "옵션 목록에 있는 가구·설비"] : null,
       ["낮·밤 소음과 채광, 창문 방향", ""],
       ["휴대폰 신호, 현관 잠금장치", ""],
-      ["전기·가스·수도 계량기 위치 사진", "입주 때 숫자 기록에 써요"],
     ],
     docs: [["인터넷등기소에서 등기사항전부증명서 열람(700원)", "갑구: 소유자·압류 / 을구: 근저당"], ["정부24에서 건축물대장 열람(무료)", "용도·위반건축물 표시"],
            ["집주인 신분증과 등기부 소유자 대조", ""], ["중개사무소 등록 여부 확인", "국가공간정보포털 부동산중개업 조회"]],
     contract: [["집주인 신분증 이름·생년월일 = 등기부 소유자", ""], ["대리인이면 위임장 + 인감증명서 + 집주인과 통화", ""], ["계약서 주소(동·호수)가 등기부·건축물대장과 같은지", ""],
                ["금액·납부일·기간이 정확히 적혔는지", ""], ["특약이 그대로 들어갔는지, 양쪽 서명·날인", ""], ["중개대상물 확인·설명서와 공제증서 사본 받기", ""]],
-    movein: [["잔금 당일 아침 등기부 다시 열람(새 근저당·압류 없는지)", ""], ["등기부상 소유자 계좌로 송금, 영수증 받기", ""], ["전입신고 + 확정일자(정부24, 입주 당일)", "대항력은 다음 날 0시부터"],
-             ["벽지·바닥·옵션·계량기 사진 남기기", "퇴실 때 원상복구 기준"]],
-    live: [["월세 이체 내역 보관", "지원금 신청 때 필요"], ["청년월세·주거안정장학금 공고 확인", ""], ["고장은 바로 문자로 수리 요청(날짜 남기기)", ""]],
-    leave: [["만료 2개월 전까지 재계약·퇴실 의사 알리기", ""], ["관리비·공과금 정산", ""], ["짐 뺀 날 보증금 받기", ""], ["새 주소로 전입신고", ""]],
+    movein: [["잔금 당일 아침 등기부 다시 열람(새 근저당·압류 없는지)", "계약 날 이후 바뀐 게 없어야 송금해요"], ["등기부상 소유자 계좌로 송금, 영수증 받기", ""],
+             ["열쇠·현관 비밀번호 받기", ""], ["전입신고 + 확정일자(정부24, 입주 당일)", "보증금 보호(대항력)는 다음 날 0시부터"],
+             ["전월세 신고 대상이면 계약일부터 30일 안에 신고", "'일정 만들기'에서 대상인지 알려 줘요"]],
   };
   return (L[stepKey] || []).filter(Boolean).map(([t, why], i) => ({ key: `${S.confirmed.id}.${stepKey}.${i}`, t, why }));
 }
@@ -677,7 +670,7 @@ async function renderProgress() {
   document.body.className = "progress-mode"; $("m1").className = ""; $("m2").className = "on";
   $("card").hidden = true; $("map").hidden = true; $("nomap").hidden = true; $("main").classList.add("tall");
   const c = S.confirmed, d = await detail(c.id), dates = stepDates();
-  const ddays = { 2: dates.contract, 3: dates.movein, 5: dates.leave };
+  const ddays = { 2: dates.contract, 3: dates.movein };
   $("side").innerHTML = `
     <div class="pin"><div class="lbl">진행 중인 방</div><div class="t">${esc(c.title)} <span style="color:var(--mute);font-weight:500;font-size:12.5px">${esc(c.id)}</span></div>
       <div class="p">${esc(c.price)} · 매달 ${esc(money(c.monthly))}${c.trip ? " · " + esc(c.trip) : ""}</div>
@@ -695,10 +688,17 @@ async function renderProgress() {
   };
   const pg = $("progress"); pg.hidden = false;
   pg.innerHTML = `<div class="panel">${stepPanel(S.step, d)}</div>`;
-  pg.querySelectorAll("[data-ck]").forEach(cb => cb.onchange = () => { S.checks[cb.dataset.ck] = cb.checked; save(); cb.closest(".todo").classList.toggle("done", cb.checked); refreshStepCounts(d); });
+  pg.querySelectorAll("[data-ck]").forEach(cb => cb.onchange = () => { S.checks[cb.dataset.ck] = cb.checked; save(); cb.closest(".todo").classList.toggle("done", cb.checked); refreshStepCounts(d); showFinish(d); });
+  showFinish(d);
   pg.querySelectorAll("[data-act]").forEach(b => b.onclick = () => ACTIONS[b.dataset.act](d));
   pg.querySelectorAll("[data-date]").forEach(inp => inp.onchange = () => { S.dates[inp.dataset.date] = inp.value; save(); renderProgress(); });
-  const nx = $("pg-next"); if (nx) nx.onclick = () => { S.step = Math.min(5, S.step + 1); save(); renderProgress(); $("progress").scrollTop = 0; };
+  const nx = $("pg-next"); if (nx) nx.onclick = () => { S.step = Math.min(STEPS.length - 1, S.step + 1); save(); renderProgress(); $("progress").scrollTop = 0; };
+}
+function allDone(d) { return STEPS.every(s => checklist(s.key, d).every(x => S.checks[x.key])); }
+function showFinish(d) {
+  const items = checklist(STEPS[S.step].key, d), cnt = $("progress").querySelector(".cnt");
+  if (cnt) cnt.textContent = `${items.filter(x => S.checks[x.key]).length}/${items.length}`;
+  const f = $("finish"); if (f) f.hidden = !allDone(d);
 }
 function refreshStepCounts(d) {
   $("side").querySelectorAll(".steps li").forEach(li => { const s = STEPS[+li.dataset.i], items = checklist(s.key, d), done = items.filter(x => S.checks[x.key]).length;
@@ -712,9 +712,9 @@ function todos(items) {
 function act(key, title, sub) { return `<button class="act" data-act="${key}"><b>${esc(title)}</b><span>${esc(sub)}</span></button>`; }
 function stepPanel(i, d) {
   const s = STEPS[i], items = checklist(s.key, d), done = items.filter(x => S.checks[x.key]).length;
-  const head = `<div class="eyebrow">${i + 1}단계 / 6</div><h2>${esc(s.name)}</h2>`;
+  const head = `<div class="eyebrow">${i + 1}단계 / ${STEPS.length}</div><h2>${esc(s.name)}</h2>`;
   const list = `<div class="box"><h4>할 일 <span class="cnt">${done}/${items.length}</span></h4>${todos(items)}</div>`;
-  const next = i < 5 ? `<button class="btn" id="pg-next">다음 단계: ${esc(STEPS[i + 1].name)} →</button>` : "";
+  const next = i < STEPS.length - 1 ? `<button class="btn" id="pg-next">다음 단계: ${esc(STEPS[i + 1].name)} →</button>` : "";
   const P = {
     0: `${head}<p class="desc">이 방의 특성(${esc([d["층"], d["반지하"] ? "반지하" : "", d["옥탑"] ? "옥탑" : ""].filter(Boolean).join(" · "))})에 맞춘 현장 체크리스트예요.</p>
         <div class="box"><h4>도움</h4><div class="actions">${act("inquiry", "중개사에게 문의", "방문 전에 물어볼 것")}${act("parent", "부모님 점검사항", "방 보러 가기 전에 공유")}</div></div>${list}${next}`,
@@ -724,14 +724,10 @@ function stepPanel(i, d) {
     2: `${head}<p class="desc">계약하는 날 전에 조건을 정리하고, 특약과 계약서 확인 목록을 챙겨요.</p>
         <div class="box"><h4>계약일</h4><div class="inline"><label class="f">계약서 쓰는 날<input type="date" data-date="contract" value="${esc(S.dates.contract)}"></label></div></div>
         <div class="box"><h4>문서</h4><div class="actions">${act("price", "가격 조정 문자", "실거래 시세를 근거로")}${act("terms", "특약 만들기", "필수 / 권장 / 상황별")}${act("summary", "계약 한 장 요약", "보관·부모님 공유용")}</div></div>${list}${next}`,
-    3: `${head}<p class="desc">잔금과 입주는 같은 날이 많아요. 송금 전에 등기부를 한 번 더 보고, 입주 당일 전입신고를 해요.</p>
-        <div class="box"><h4>날짜</h4><div class="inline"><label class="f">입주일<input type="date" data-date="moveIn" value="${esc(S.dates.moveIn)}"></label>
-          <label class="f">월세 내는 날(매달)<input type="number" min="1" max="31" data-date="payDay" value="${esc(S.dates.payDay)}" placeholder="예: 25"></label></div></div>
-        <div class="box"><h4>문서</h4><div class="actions">${act("plan", "일정 만들기", "신고 마감·전입신고·월세·재계약 통보")}${act("record", "입주 상태 기록지", "사진 찍을 곳과 계량기 숫자")}</div></div>${list}${next}`,
-    4: `${head}<p class="desc">사는 동안 필요한 문자와 지원금을 챙겨요.</p>
-        <div class="box"><h4>문서</h4><div class="actions">${act("repair", "수리 요청 문자", "고장 내용·날짜를 넣어서")}${act("support", "지원금 확인", "청년월세·주거안정장학금")}</div></div>${list}${next}`,
-    5: `${head}<p class="desc">계약 만료 ${S.dates.moveIn ? `(${esc(stepDates().leave)})` : ""} 2개월 전까지 집주인에게 알리고, 짐 뺀 날 보증금을 받아요.</p>
-        <div class="box"><h4>문서</h4><div class="actions">${act("leave", "퇴실 통보 문자", "만료 2개월 전까지")}${act("refund", "보증금 반환 요청", "늦어지면 내용증명 초안까지")}</div></div>${list}`,
+    3: `${head}<p class="desc">계약의 마지막 단계예요. 송금 전에 등기부를 한 번 더 보고, 입주 당일 전입신고와 확정일자를 받으면 보증금이 보호돼요.</p>
+        <div class="box"><h4>날짜</h4><div class="inline"><label class="f">잔금·입주일<input type="date" data-date="moveIn" value="${esc(S.dates.moveIn)}"></label></div></div>
+        <div class="box"><h4>문서</h4><div class="actions">${act("plan", "일정 만들기", "잔금·전입신고·전월세 신고 마감")}${act("summary", "계약 한 장 요약", "부모님께 보내고 보관하기")}</div></div>${list}
+        <div class="box" id="finish" hidden><h4>계약을 무사히 마쳤어요</h4><p style="margin:0">잔금 송금, 전입신고와 확정일자까지 끝났어요. 계약서·영수증·확정일자 받은 계약서는 사진으로도 남겨 두세요.</p></div>`,
   };
   return P[i];
 }
@@ -798,57 +794,17 @@ const ACTIONS = {
   async plan() {
     const c = S.confirmed;
     if (!S.dates.moveIn) return toast("입주일을 먼저 넣어 주세요.");
-    sheet({ title: "계약 후 일정", sub: "캘린더에 하나씩 넣을 수 있어요.", body: `<div class="loading">만들고 있어요…</div>` });
+    sheet({ title: "계약 마무리 일정", sub: "잔금부터 신고까지, 캘린더에 하나씩 넣을 수 있어요.", body: `<div class="loading">만들고 있어요…</div>` });
     try {
       const r = await tool("plan_after_contract", { move_in_date: S.dates.moveIn, contract_months: +S.profile.months || 12, contract_date: S.dates.contract || undefined,
-        deposit_manwon: c.deposit || 0, monthly_rent_manwon: c.rent || 0, rent_pay_day: S.dates.payDay ? Number(S.dates.payDay) : undefined });
-      $("sh-body").innerHTML = (r.events || []).map(e => `<div class="ev"><span class="d">${esc(e.date)}</span><span>${esc(e.title)}<small>${esc(e.detail)}</small></span>
+        deposit_manwon: c.deposit || 0, monthly_rent_manwon: c.rent || 0, include_subsidy_check: false });
+      const KEEP = ["잔금 날", "입주: 전입신고 + 확정일자", "전월세 신고 마감"];   // 계약을 마치는 데 필요한 일정만
+      $("sh-body").innerHTML = (r.events || []).filter(e => KEEP.includes(e.title)).map(e => `<div class="ev"><span class="d">${esc(e.date)}</span><span>${esc(e.title)}<small>${esc(e.detail)}</small></span>
         ${e.gcal_link ? `<a href="${esc(e.gcal_link)}" target="_blank" rel="noopener">캘린더에 넣기</a>` : ""}</div>`).join("") +
         (r.warnings || []).map(w => `<div class="note">※ ${esc(w)}</div>`).join("");
     } catch (e) { $("sh-body").innerHTML = `<div class="empty">일정을 만들지 못했어요.</div>`; }
   },
-  record(d) {
-    const opts = parseList(d["옵션"]);
-    const spots = ["현관문·도어락", "방 벽지(네 면)", "바닥", "창문·방충망", "욕실 배수·실리콘·곰팡이", "주방 싱크대·후드", ...opts.map(o => o + " 작동·외관")];
-    sheet({ title: "입주 상태 기록지", sub: "입주 날 사진을 찍고 숫자를 적어 두면 퇴실 때 원상복구 분쟁을 막을 수 있어요.",
-      body: `<div class="grp"><h5>사진 찍을 곳</h5>${spots.map((s, i) => `<label class="q"><input type="checkbox" data-ck="${esc(S.confirmed.id)}.rec.${i}" ${S.checks[`${S.confirmed.id}.rec.${i}`] ? "checked" : ""}><span>${esc(s)}</span></label>`).join("")}</div>
-        <div class="grp"><h5>계량기 숫자</h5><div class="inline">${["전기", "가스", "수도"].map(k => `<label class="f">${k}<input data-meter="${k}" value="${esc((S.checks.meters || {})[k] || "")}" placeholder="입주일 숫자"></label>`).join("")}</div></div>` });
-    $("sheet").querySelectorAll("[data-ck]").forEach(cb => cb.onchange = () => { S.checks[cb.dataset.ck] = cb.checked; save(); });
-    $("sheet").querySelectorAll("[data-meter]").forEach(inp => inp.onchange = () => { S.checks.meters = { ...(S.checks.meters || {}), [inp.dataset.meter]: inp.value }; save(); });
-  },
-  repair: () => {
-    sheet({ title: "수리 요청 문자", sub: "무엇이 언제부터 고장 났는지 넣어 주세요.",
-      body: `<div class="inline"><label class="f" style="grid-column:1/-1">고장 내용<input id="rp-issue" placeholder="예: 보일러 온수가 안 나와요"></label><label class="f">언제부터<input type="date" id="rp-since" value="${today()}"></label></div>
-        <button class="btn sm" id="rp-go">문자 만들기</button><div id="rp-out"></div>` });
-    $("rp-go").onclick = async () => { try { const r = await tool("write_document", { kind: "수리 요청", issue: $("rp-issue").value || undefined, issue_since: $("rp-since").value || undefined });
-      $("rp-out").innerHTML = `<div class="preview">${linkify(r.display_text || "")}</div>`; if (r.message) $("sh-foot").insertAdjacentHTML("afterbegin", textFoot(() => r.message)); }
-      catch (e) { $("rp-out").innerHTML = `<div class="empty">만들지 못했어요.</div>`; } };
-  },
-  support: async () => {
-    const c = S.confirmed;
-    sheet({ title: "주거 지원금", sub: "청년월세(국토교통부·서울시)와 주거안정장학금", body: `<div class="loading">확인하고 있어요…</div>` });
-    try { const r = await tool("check_housing_support", { lives_apart_from_parents: true, deposit_manwon: c.deposit, monthly_rent_manwon: c.rent, lives_in_seoul: true });
-          $("sh-body").innerHTML = `<div class="preview">${linkify(r.display_text || "")}</div>`; }
-    catch (e) { $("sh-body").innerHTML = `<div class="empty">확인하지 못했어요.</div>`; }
-  },
-  leave: () => docSheet("퇴실 통보 문자", "계약 만료 2개월 전까지 보내요.", { kind: "퇴실 통보", room_ids: [S.confirmed.id], move_in_date: S.dates.moveIn || undefined, contract_months: +S.profile.months || 12 }),
-  refund: () => docSheet("보증금 반환 요청", "짐을 뺀 날 돌려받기로 한 보증금을 요청하는 문자예요.", { kind: "보증금 반환", room_ids: [S.confirmed.id], move_in_date: S.dates.moveIn || undefined, contract_months: +S.profile.months || 12 },
-    r => { const c = S.confirmed, end = stepDates().leave || "○○○○-○○-○○", text = certifiedLetter(c, end);
-      setTimeout(() => { const b = $("cert-copy"); if (b) b.onclick = async () => toast(await copy(text) ? "내용증명 초안을 복사했어요." : "복사하지 못했어요."); });
-      return `<div class="preview">${linkify(r.display_text || "")}</div>
-        <details class="more"><summary>보증금이 늦어지면: 내용증명 초안</summary><div class="preview">${esc(text)}</div>
-        <div class="note">우체국에서 같은 내용 3부(받는 사람·우체국·내 보관용)로 보내요. ○○ 부분은 실제 내용으로 바꿔 주세요. 법률 상담이 필요하면 대한법률구조공단(132)에 물어보세요.</div>
-        <div style="margin-top:8px"><button class="btn sm line" id="cert-copy">내용증명 초안 복사</button></div></details>`; }),
 };
-
-function certifiedLetter(c, end) {
-  return `제목: 임대차보증금 반환 요청\n\n받는 사람(임대인): ○○○\n주소: ○○○\n보내는 사람(임차인): ○○○\n주소: ○○○\n\n` +
-    `1. 보내는 사람은 받는 사람과 ${S.dates.contract || "○○○○-○○-○○"}에 위 주택(○○구 ○○동 ○○, ○○호)에 관하여 보증금 ${money(c.deposit)}${c.rent ? `, 월세 ${money(c.rent)}` : ""}, ` +
-    `기간 ${S.dates.moveIn || "○○○○-○○-○○"}부터 ${end}까지의 임대차계약을 맺었습니다.\n` +
-    `2. 보내는 사람은 계약 만료 2개월 전인 ○○○○-○○-○○에 계약을 갱신하지 않겠다고 알렸고, 계약은 ${end}에 끝났습니다.\n` +
-    `3. 그러나 받는 사람은 지금까지 보증금을 돌려주지 않았습니다. 이 글을 받은 날부터 ○일 안에 보증금 ${money(c.deposit)}을 보내는 사람의 계좌로 돌려주시기 바랍니다.\n` +
-    `4. 기한 안에 돌려주지 않으면 임차권등기명령 신청과 보증금 반환 청구 등 법적 절차를 밟고, 늦어진 기간의 이자와 비용도 청구할 수 있음을 알려 드립니다.\n\n○○○○년 ○○월 ○○일\n보내는 사람 ○○○ (서명)`;
-}
 
 /* ---------- 시작 ---------- */
 function render() { window.scrollTo(0, 0); if (S.confirmed) renderProgress(); else renderExplore(); }
@@ -857,6 +813,7 @@ function render() { window.scrollTo(0, 0); if (S.confirmed) renderProgress(); el
   try { S.pins = (await (await fetch("/api/rooms")).json()).pins || []; } catch (e) {}
   S.byId = new Map(S.pins.map(p => [p.id, p]));
   if (S.confirmed && !S.byId.has(S.confirmed.id)) S.confirmed = null;
+  S.step = Math.max(0, Math.min(STEPS.length - 1, +S.step || 0));
   render();
   loadKakao();
 })();
