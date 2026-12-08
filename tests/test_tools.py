@@ -348,3 +348,56 @@ def test_no_match_high_deposit_note_and_particle():
     assert "가장 많이 걸리는 조건은 거리, 거래 유형이에요" in far["display_text"]
     from zipfit.search import ieyo
     assert [ieyo(w) for w in ("거리", "보증금", "월 고정비", "반지하·옥탑")] == ["거리예요", "보증금이에요", "월 고정비예요", "반지하·옥탑이에요"]
+
+
+def test_contract_flow_registry_contract_recheck():
+    from zipfit import contract_flow as cf
+    from zipfit.precheck import precheck as pc
+    l001 = run(store().get("L001"))
+    base = pc(room=l001, deposit=None, monthly_rent=None, region="서울", owner_matches_landlord=True, trust_registered=False,
+              seizure_or_auction=True, mortgage_max_claim=0, mortgage_set_date=None, senior_deposits=None, estimated_value=None,
+              building_use=None, illegal_building=None, tax_arrears_checked=None, broker_checked=None)
+    r = cf.registry_report(base, injunction=False, provisional=None, lease_registration=False, id_checked=True, fixed_date_info=None)
+    assert r["verdict"] == "위험" and [b["name"] for b in r["bundles"]] == ["소유권", "집주인", "담보와 보증금", "건물"]
+    assert "보호를 기대하기 어려워요" in r["protect"]           # 압류가 있으면 보호 문구를 바꾼다
+    dep = next(b for b in r["bundles"] if b["name"] == "담보와 보증금")
+    assert all("세입자 보증금이 없어요" not in x["text"] for x in dep["items"])   # 모르는 값을 '없음'으로 보지 않는다
+    assert r == cf.registry_report(base, injunction=False, provisional=None, lease_registration=False, id_checked=True, fixed_date_info=None)
+
+    from zipfit.terms import special_terms
+    rec = [t["text"] for t in special_terms(has_mortgage=False, early_leave_possible=True, short_term_months=12, move_in_date=None, repairs=None,
+                                            options=["에어컨"], maintenance_items=None, maintenance_fee=None, parent_pays_deposit=True,
+                                            loan_planned=False, illegal_or_neighborhood_use=False, pets=False)["terms"]]
+    kw = dict(registry_address="서울 마포구 노고산동 31-12 302호", listed_deposit=500, listed_rent=45, deposit=500, middle_payment=None,
+              rent=45, contract_date="2027-01-20", move_in_date="2027-02-20")
+    ok = cf.contract_check(owner_name="홍길동", landlord_name="홍 길동", contract_address="서울특별시 마포구 노고산동 31-12, 302호",
+                           down_payment=50, balance=450, balance_date="2027-02-20", special_terms=rec, account_holder="홍길동", **kw)
+    assert ok["verdict"] == "안전" and not ok["fix_message"]      # 추천 특약 문장은 불리한 문구로 잡지 않는다
+    bad = cf.contract_check(owner_name="홍길동", landlord_name="김철수", contract_address="노고산동 31-12 303호", down_payment=50, balance=400,
+                            balance_date="2027-02-25", special_terms=["보증금은 새 임차인이 들어오면 반환한다.", "임차인은 전입신고를 하지 않는다."],
+                            account_holder="김철수", **kw)
+    st = {(x["status"], x["item"]) for x in bad["items"]}
+    assert bad["verdict"] == "위험" and {("다름", "임대인"), ("다름", "주소"), ("다름", "계약금·잔금"), ("다름", "잔금일"), ("다름", "송금 계좌"),
+                                       ("빠짐", "특약: 보증금 반환"), ("위험", "불리한 문구")} <= st
+    assert "1. " in bad["fix_message"] and "계좌번호" not in bad["fix_message"]
+
+    same = cf.balance_recheck({"mortgage_max_claim_manwon": 0, "seizure_or_auction": False}, {
+        "owner_same": True, "seizure_or_auction": False, "trust_registered": False, "injunction": False, "provisional": False,
+        "lease_registration": False, "mortgage_max_claim_manwon": 0})
+    assert same["verdict"] == "안전"
+    new_debt = cf.balance_recheck({"mortgage_max_claim_manwon": 0}, {"owner_same": True, "mortgage_max_claim_manwon": 12000})
+    assert new_debt["verdict"] == "위험" and "1억 2,000만원" in new_debt["display_text"]
+
+
+def test_api_v2_check_endpoint(monkeypatch):
+    monkeypatch.setenv("ZIPFIT_SIMPLE_MCP", "1")
+    from starlette.testclient import TestClient
+    import importlib, server as srv
+    client = TestClient(importlib.reload(srv).build_app())
+    r = client.post("/api/v2/check", json={"kind": "registry", "room_id": "L001", "owner_matches_landlord": True,
+                                           "seizure_or_auction": False, "mortgage_max_claim_manwon": 0}).json()
+    assert r["ok"] and r["verdict"] in ("안전", "확인 필요", "위험") and r["bundles"]
+    r = client.post("/api/v2/check", json={"kind": "contract", "room_id": "L001", "owner_name": "a", "landlord_name": "b"}).json()
+    assert r["verdict"] == "위험"
+    assert client.post("/api/v2/check", json={"kind": "nope"}).status_code == 400
+    assert client.post("/api/v2/check", content=b"not json").status_code == 400

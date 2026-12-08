@@ -177,6 +177,14 @@ V2_HTML = r"""<!doctype html>
   .ev .d { font-weight:700; } .ev a { font-size:12.5px; color:var(--accent); white-space:nowrap; }
   .ev small { display:block; color:var(--sub); font-size:12px; }
   .loading { color:var(--sub); font-size:13px; }
+  .hint { color:var(--sub); font-size:12.5px; margin:0 0 10px; }
+  label.f textarea { width:100%; min-height:96px; border:1px solid #d4d8e3; border-radius:9px; padding:8px 10px; font:inherit; font-size:13.5px; color:var(--ink); resize:vertical; }
+  .row-btns { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; align-items:center; }
+  .result { margin-top:14px; border-top:1px solid var(--line); padding-top:12px; }
+  .bundle { border:1px solid var(--line); border-radius:10px; padding:8px 12px; margin-top:10px; }
+  .bundle .bh { display:flex; align-items:center; gap:8px; margin-bottom:2px; }
+  .code { color:var(--mute); font-size:11px; margin-left:6px; }
+  .nexta { color:#2a3db5; font-size:12.5px; margin-top:2px; }
   .ctable { width:100%; border-collapse:collapse; font-size:13px; table-layout:fixed; }
   .ctable th, .ctable td { border-bottom:1px solid var(--line); padding:8px 6px; text-align:left; vertical-align:top; }
   .ctable th { color:var(--sub); font-weight:600; width:76px; }
@@ -241,15 +249,15 @@ const S = {
   results: [], place: null, active: null, searching: false,
   // 아래는 브라우저에 저장
   profile: { place: "연세대", dep: 1000, mon: 70, moveIn: "", months: 12, options: [], noBasement: true },
-  compare: [], confirmed: null, step: 0, checks: {}, dates: { contract: "", moveIn: "" }, precheck: null,
+  compare: [], confirmed: null, step: 0, checks: {}, dates: { contract: "", moveIn: "" }, deal: {},
 };
 
 /* ---------- 공통 ---------- */
 function load() {
-  try { const d = JSON.parse(localStorage.getItem(STORE_KEY) || "null"); if (d) for (const k of ["profile", "compare", "confirmed", "step", "checks", "dates", "precheck"]) if (d[k] !== undefined) S[k] = d[k]; } catch (e) {}
+  try { const d = JSON.parse(localStorage.getItem(STORE_KEY) || "null"); if (d) for (const k of ["profile", "compare", "confirmed", "step", "checks", "dates", "deal"]) if (d[k] !== undefined) S[k] = d[k]; } catch (e) {}
 }
 function save() {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify({ profile: S.profile, compare: S.compare, confirmed: S.confirmed, step: S.step, checks: S.checks, dates: S.dates, precheck: S.precheck })); } catch (e) {}
+  try { localStorage.setItem(STORE_KEY, JSON.stringify({ profile: S.profile, compare: S.compare, confirmed: S.confirmed, step: S.step, checks: S.checks, dates: S.dates, deal: S.deal })); } catch (e) {}
 }
 function money(m) {
   if (m == null) return "확인 필요";
@@ -637,7 +645,7 @@ function confirmRoom(id) {
     const dd = await (d || detail(id)), pin = S.byId.get(id) || {}, x = S.results.find(r => r.room_id === id);
     S.confirmed = { id, title: `${dd["동"]} ${dd["구조"]}`, price: dd["가격"], monthly: dd["월_고정비_만원"], deposit: pin.deposit, rent: pin.rent, deal: pin.deal,
                     trip: x && x.trip ? x.trip.text : "", since: today() };
-    S.step = 0; if (!S.dates.moveIn && S.profile.moveIn) S.dates.moveIn = S.profile.moveIn;
+    S.step = 0; S.deal = { id }; if (!S.dates.moveIn && S.profile.moveIn) S.dates.moveIn = S.profile.moveIn;
     save(); closeSheet(); render();
   };
 }
@@ -692,6 +700,9 @@ async function renderProgress() {
   showFinish(d);
   pg.querySelectorAll("[data-act]").forEach(b => b.onclick = () => ACTIONS[b.dataset.act](d));
   pg.querySelectorAll("[data-date]").forEach(inp => inp.onchange = () => { S.dates[inp.dataset.date] = inp.value; save(); renderProgress(); });
+  pg.querySelectorAll("[data-f]").forEach(el => el.onchange = () => { setPath(el.dataset.f, readField(el)); save();
+    if (el.dataset.type === "check") el.closest(".todo").classList.toggle("done", el.checked); });
+  bindResult(d);
   const nx = $("pg-next"); if (nx) nx.onclick = () => { S.step = Math.min(STEPS.length - 1, S.step + 1); save(); renderProgress(); $("progress").scrollTop = 0; };
 }
 function allDone(d) { return STEPS.every(s => checklist(s.key, d).every(x => S.checks[x.key])); }
@@ -710,56 +721,151 @@ function todos(items) {
     <span><span class="what">${esc(x.t)}</span>${x.why ? `<span class="why">${esc(x.why)}</span>` : ""}</span></label>`).join("");
 }
 function act(key, title, sub) { return `<button class="act" data-act="${key}"><b>${esc(title)}</b><span>${esc(sub)}</span></button>`; }
+/* 입력 칸: data-f="경로"로 S.deal에 바로 저장한다 */
+function getPath(path) { return path.split(".").reduce((o, k) => (o == null ? undefined : o[k]), S.deal); }
+function setPath(path, v) { const ks = path.split("."), last = ks.pop(); let o = S.deal; for (const k of ks) o = o[k] = o[k] || {}; if (v === null || v === "") delete o[last]; else o[last] = v; }
+function fTri(path, label) { const v = getPath(path);
+  return `<label class="f">${esc(label)}<select data-f="${path}" data-type="tri"><option value="">모름</option><option value="true" ${v === true ? "selected" : ""}>있음·예</option><option value="false" ${v === false ? "selected" : ""}>없음·아니오</option></select></label>`; }
+function fNum(path, label, ph, dflt) { const v = getPath(path) ?? dflt ?? "";
+  return `<label class="f">${esc(label)}<input type="number" inputmode="numeric" data-f="${path}" data-type="num" value="${esc(v)}" placeholder="${esc(ph || "")}"></label>`; }
+function fText(path, label, ph, dflt, wide) { const v = getPath(path) ?? dflt ?? "";
+  return `<label class="f" ${wide ? 'style="grid-column:1/-1"' : ""}>${esc(label)}<input data-f="${path}" value="${esc(v)}" placeholder="${esc(ph || "")}"></label>`; }
+function fDate(path, label, dflt) { const v = getPath(path) ?? dflt ?? "";
+  return `<label class="f">${esc(label)}<input type="date" data-f="${path}" value="${esc(v)}"></label>`; }
+function fCheck(path, label, why) {
+  return `<label class="todo ${getPath(path) === true ? "done" : ""}"><input type="checkbox" data-f="${path}" data-type="check" ${getPath(path) === true ? "checked" : ""}><span><span class="what">${esc(label)}</span>${why ? `<span class="why">${esc(why)}</span>` : ""}</span></label>`; }
+function readField(el) {
+  const t = el.dataset.type;
+  if (t === "check") return el.checked ? true : null;
+  if (t === "tri") return el.value === "true" ? true : el.value === "false" ? false : null;
+  if (t === "num") return el.value === "" ? null : Number(el.value);
+  return el.value.trim();
+}
+async function post(body) {
+  const r = await fetch("/api/v2/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const d = await r.json(); if (!r.ok || d.ok === false) throw new Error(d.error || "실패"); return d;
+}
+const LV = { "안전": "good", "확인 필요": "warn", "위험": "bad", "맞음": "good", "다름": "bad", "빠짐": "warn", "주의": "warn" };
+const vcls = v => (v === "확인 필요" ? "확인" : v);
 function stepPanel(i, d) {
-  const s = STEPS[i], items = checklist(s.key, d), done = items.filter(x => S.checks[x.key]).length;
+  const s = STEPS[i], items = checklist(s.key, d), done = items.filter(x => S.checks[x.key]).length, c = S.confirmed;
   const head = `<div class="eyebrow">${i + 1}단계 / ${STEPS.length}</div><h2>${esc(s.name)}</h2>`;
   const list = `<div class="box"><h4>할 일 <span class="cnt">${done}/${items.length}</span></h4>${todos(items)}</div>`;
   const next = i < STEPS.length - 1 ? `<button class="btn" id="pg-next">다음 단계: ${esc(STEPS[i + 1].name)} →</button>` : "";
   const P = {
     0: `${head}<p class="desc">이 방의 특성(${esc([d["층"], d["반지하"] ? "반지하" : "", d["옥탑"] ? "옥탑" : ""].filter(Boolean).join(" · "))})에 맞춘 현장 체크리스트예요.</p>
-        <div class="box"><h4>도움</h4><div class="actions">${act("inquiry", "중개사에게 문의", "방문 전에 물어볼 것")}${act("parent", "부모님 점검사항", "방 보러 가기 전에 공유")}</div></div>${list}${next}`,
-    1: `${head}<p class="desc">등기부 내용을 넣으면 안전 / 확인 필요 / 위험으로 판정하고 부모님 확인 카드를 만들어요.</p>
-        <div class="box"><h4>등기부 점검</h4>${precheckForm()}<div id="pc-result">${S.precheck && S.precheck.id === S.confirmed.id ? precheckView(S.precheck.r) : ""}</div></div>
+        <div class="box"><h4>도움</h4><div class="actions">${act("inquiry", "중개사에게 문의", "방문 전에 물어볼 것")}${act("parent", "부모님 점검사항", "방 보러 가기 전에 공유")}</div></div>
+        <div class="box"><h4>계약할 집 주소</h4><p class="hint">방을 볼 때 중개사에게 동·호수까지 받아 적어 두세요. 건축물대장 조회와 계약서 대조에 써요.</p>
+          <div class="inline">${fText("address", "주소(동·호수까지)", "예: 서울 마포구 노고산동 31-12 302호", "", true)}</div></div>${list}${next}`,
+    1: `${head}<p class="desc">인터넷등기소에서 등기부를 열람(700원)해 옆에 두고, 적힌 대로 골라 넣으세요. 판정은 정해진 규칙으로 해서 같은 값이면 늘 같은 결과가 나와요.</p>
+        <div class="box"><h4>등기부 갑구 <span class="cnt">소유권·집주인</span></h4><div class="inline">
+          ${fText("ownerName", "소유자 이름", "계약서 대조에만 써요", "")}${fTri("reg.owner_matches_landlord", "계약할 사람 = 소유자")}
+          ${fTri("reg.seizure_or_auction", "압류·가압류·경매")}${fTri("reg.trust_registered", "신탁")}${fTri("reg.injunction", "가처분")}
+          ${fTri("reg.provisional", "가등기")}${fTri("reg.lease_registration", "임차권등기")}</div></div>
+        <div class="box"><h4>등기부 을구 <span class="cnt">담보와 보증금</span></h4><div class="inline">
+          ${fNum("reg.mortgage_max_claim_manwon", "근저당 채권최고액 합계(만원)", "없으면 0")}${fDate("reg.mortgage_set_date", "가장 먼저 잡힌 근저당 날짜")}
+          ${fNum("reg.senior_deposits_manwon", "먼저 들어온 세입자 보증금(만원)", "다가구일 때")}${fNum("reg.estimated_value_manwon", "집 시세(만원, 선택)", "모르면 비움")}</div></div>
+        <div class="box"><h4>등기부에 없는 것</h4><p class="hint">등기부만 봐서는 알 수 없어 따로 받아야 해요. 집주인은 계약 때 납세증명서와 확정일자 부여현황을 보여 줄 의무가 있어요(주택임대차보호법 제3조의7).</p>
+          ${fCheck("reg.id_checked", "집주인 신분증을 보고 소유자와 같은 사람인지 확인했어요")}${fCheck("reg.tax_arrears_checked", "국세·지방세 납세증명서를 받았어요")}
+          ${fCheck("reg.fixed_date_info", "확정일자 부여현황(먼저 들어온 세입자 보증금)을 받았어요")}${fCheck("reg.broker_checked", "중개사무소 등록을 확인했어요", "국가공간정보포털 부동산중개업 조회")}
+          <div class="inline" style="margin-top:10px">${fTri("reg.illegal_building", "건축물대장 위반건축물 표시")}</div>
+          <button class="btn" data-act="regcheck">점검하기</button><span class="hint" style="margin-left:10px">${S.deal.address ? "건축물대장도 같이 조회해요(20초쯤)" : "①에 주소를 넣으면 그 주소로 건축물대장을 조회해요"}</span>
+          <div id="reg-result">${S.deal.regResult ? regView(S.deal.regResult) : ""}</div></div>
         <div class="box"><h4>문서</h4><div class="actions">${act("docreq", "서류 요청 문자", "등기부·건축물대장 등 이 방에 필요한 서류만")}</div></div>${list}${next}`,
-    2: `${head}<p class="desc">계약하는 날 전에 조건을 정리하고, 특약과 계약서 확인 목록을 챙겨요.</p>
+    2: `${head}<p class="desc">계약 전에 특약을 정하고, 계약서를 쓴 뒤에는 적힌 내용이 등기부·특약과 맞는지 대조해요.</p>
         <div class="box"><h4>계약일</h4><div class="inline"><label class="f">계약서 쓰는 날<input type="date" data-date="contract" value="${esc(S.dates.contract)}"></label></div></div>
-        <div class="box"><h4>문서</h4><div class="actions">${act("price", "가격 조정 문자", "실거래 시세를 근거로")}${act("terms", "특약 만들기", "필수 / 권장 / 상황별")}${act("summary", "계약 한 장 요약", "보관·부모님 공유용")}</div></div>${list}${next}`,
+        <div class="box"><h4>계약 전 준비</h4><div class="actions">${act("price", "가격 조정 문자", "실거래 시세를 근거로")}${act("terms", "특약 만들기", "필수 / 권장 / 상황별")}</div></div>
+        <div class="box"><h4>계약서 대조</h4><p class="hint">계약서에 적힌 그대로 넣으세요. 등기부 소유자(${esc(S.deal.ownerName || "②에서 입력")})·주소(${esc(S.deal.address || "①에서 입력")})와 비교해요. 계좌번호는 넣지 마세요.</p>
+          <div class="inline">${fText("contract.landlord_name", "계약서 임대인 이름", "", "")}${fText("contract.account_holder", "송금 계좌 예금주", "이름만", "")}
+            ${fText("contract.contract_address", "계약서 주소(동·호수까지)", "", S.deal.address || "", true)}
+            ${fNum("contract.deposit_manwon", "보증금(만원)", "", c.deposit)}${fNum("contract.down_payment_manwon", "계약금(만원)", "", "")}
+            ${fNum("contract.middle_payment_manwon", "중도금(만원)", "없으면 비움", "")}${fNum("contract.balance_manwon", "잔금(만원)", "", "")}
+            ${c.deal === "전세" ? "" : fNum("contract.monthly_rent_manwon", "월세(만원)", "", c.rent)}${fDate("contract.balance_date", "잔금일", S.dates.moveIn || "")}</div>
+          ${fCheck("contract.agent_contract", "집주인 대신 대리인과 계약해요")}
+          <label class="f" style="margin-top:10px">계약서 특약(한 줄에 하나)<textarea data-f="contract.terms_text" placeholder="계약서 특약란에 적힌 문장을 그대로 넣으세요">${esc(getPath("contract.terms_text") || "")}</textarea></label>
+          <div class="row-btns"><button class="btn line sm" data-act="pasteterms">추천 특약 붙여 넣기</button><button class="btn" data-act="contractcheck">대조하기</button></div>
+          <div id="ct-result">${S.deal.contractResult ? contractView(S.deal.contractResult) : ""}</div></div>
+        <div class="box"><h4>문서</h4><div class="actions">${act("summary", "계약 한 장 요약", "보관·부모님 공유용")}</div></div>${list}${next}`,
     3: `${head}<p class="desc">계약의 마지막 단계예요. 송금 전에 등기부를 한 번 더 보고, 입주 당일 전입신고와 확정일자를 받으면 보증금이 보호돼요.</p>
         <div class="box"><h4>날짜</h4><div class="inline"><label class="f">잔금·입주일<input type="date" data-date="moveIn" value="${esc(S.dates.moveIn)}"></label></div></div>
+        <div class="box"><h4>잔금 날 등기부 재점검</h4><p class="hint">잔금을 보내기 전, 오늘 다시 연 등기부를 보고 골라 주세요. ② 서류 확인 때와 비교해요.</p>
+          <div class="inline">${fTri("recheck.owner_same", "소유자가 그대로예요")}${fTri("recheck.seizure_or_auction", "압류·가압류·경매")}${fTri("recheck.trust_registered", "신탁")}
+            ${fTri("recheck.injunction", "가처분")}${fTri("recheck.provisional", "가등기")}${fTri("recheck.lease_registration", "임차권등기")}
+            ${fNum("recheck.mortgage_max_claim_manwon", "근저당 채권최고액 합계(만원)", "없으면 0")}</div>
+          <button class="btn" data-act="recheck">비교하기</button><div id="rc-result">${S.deal.recheckResult ? recheckView(S.deal.recheckResult) : ""}</div></div>
         <div class="box"><h4>문서</h4><div class="actions">${act("plan", "일정 만들기", "잔금·전입신고·전월세 신고 마감")}${act("summary", "계약 한 장 요약", "부모님께 보내고 보관하기")}</div></div>${list}
-        <div class="box" id="finish" hidden><h4>계약을 무사히 마쳤어요</h4><p style="margin:0">잔금 송금, 전입신고와 확정일자까지 끝났어요. 계약서·영수증·확정일자 받은 계약서는 사진으로도 남겨 두세요.</p></div>`,
+        <div class="box" id="finish" hidden><h4>계약을 무사히 마쳤어요</h4><p style="margin:0 0 10px">잔금 송금, 전입신고와 확정일자까지 끝났어요. 계약서·영수증·확정일자 받은 계약서는 사진으로도 남겨 두세요.</p>
+          <button class="btn kakao" data-act="donecard">부모님께 완료 알리기</button></div>`,
   };
   return P[i];
 }
-function precheckForm() {
-  const sel = (name, label) => `<label class="f">${label}<select data-pc="${name}"><option value="">모름</option><option value="true">예</option><option value="false">아니오</option></select></label>`;
-  return `<div class="inline">${sel("owner_matches_landlord", "소유자 = 계약하는 집주인")}${sel("trust_registered", "신탁등기 있음")}${sel("seizure_or_auction", "압류·가압류·경매 있음")}
-    <label class="f">근저당 채권최고액(만원)<input type="number" data-pc="mortgage_max_claim_manwon" placeholder="없으면 0"></label>
-    <label class="f">근저당 설정일<input type="date" data-pc="mortgage_set_date"></label>
-    <label class="f">먼저 들어온 세입자 보증금(만원)<input type="number" data-pc="senior_deposits_manwon" placeholder="다가구일 때"></label></div>
-    <button class="btn" data-act="precheck">점검하기</button>`;
+function regView(r) {
+  return `<div class="result"><div><span class="verdict ${esc(vcls(r.verdict))}">${esc(r.verdict)}</span> <b>${esc(r.conclusion || "")}</b></div>
+    ${(r.bundles || []).map(b => `<div class="bundle"><div class="bh"><b>${esc(b.name)}</b><span class="bd ${LV[b.level]}">${esc(b.level)}</span></div>
+      ${b.items.map(x => `<div class="finding"><span class="lvl ${esc(vcls(x.level))}">${esc(x.level)}</span><b>${esc(x.item)}</b> ${esc(x.text)}<span class="code">${esc(x.code)}</span>
+        ${x.next ? `<div class="nexta">→ ${esc(x.next)}</div>` : ""}</div>`).join("")}</div>`).join("")}
+    <div class="note">보증금 보호: ${esc(r.protect || "")}</div>
+    ${r.building ? `<div class="note">건축물대장: ${esc([r.building.main_purpose, r.building.etc_purpose, r.building.use_approval ? r.building.use_approval.slice(0, 4) + "년 사용승인" : ""].filter(Boolean).join(" · "))}</div>` : ""}
+    <div class="row-btns">${r.parent_link ? `<button class="btn kakao sm" data-act="sendcard">부모님께 확인 카드 보내기</button>` : ""}<button class="btn line sm" data-copy="reg">결과 복사</button></div></div>`;
 }
-function precheckView(r) {
-  const cls = r.verdict === "확인 필요" ? "확인" : r.verdict;
-  return `<div style="margin-top:14px"><span class="verdict ${esc(cls)}">${esc(r.verdict)}</span>
-    <div style="margin-top:8px">${(r.findings || []).map(f => `<div class="finding"><span class="lvl ${esc(f.level === "확인 필요" ? "확인" : f.level)}">${esc(f.level)}</span><b>${esc(f.item)}</b> ${esc(f.text)}</div>`).join("")}</div>
-    ${r.small_tenant ? `<div class="note">보증금 보호: ${esc(r.small_tenant.text)}</div>` : ""}
-    ${r.parent_link ? `<div class="stack"><button class="btn kakao" data-act="sendcard">부모님께 확인 카드 보내기</button></div>` : ""}</div>`;
+function contractView(r) {
+  return `<div class="result"><div><span class="verdict ${esc(vcls(r.verdict))}">${esc(r.verdict)}</span> <b>${esc((r.display_text || "").split("\n")[0].replace(/^계약서 대조: \S+( 필요)? — /, ""))}</b></div>
+    ${(r.items || []).map(x => `<div class="finding"><span class="bd ${LV[x.status] || ""}">${esc(x.status)}</span> <b>${esc(x.item)}</b> ${esc(x.text)}</div>`).join("")}
+    ${r.fix_message ? `<div class="preview">${esc(r.fix_message)}</div><div class="row-btns"><button class="btn line sm" data-copy="fix">수정 요청 복사</button><button class="btn kakao sm" data-act="sendfix">카톡으로 보내기</button></div>` : ""}</div>`;
+}
+function recheckView(r) {
+  return `<div class="result"><div><span class="verdict ${esc(vcls(r.verdict))}">${esc(r.verdict)}</span> <b>${esc(r.headline)}</b></div>
+    ${(r.changes || []).map(x => `<div class="finding"><span class="lvl 위험">위험</span><b>${esc(x.item)}</b> ${esc(x.text)}</div>`).join("")}</div>`;
+}
+function bindResult(d) {
+  $("progress").querySelectorAll("#reg-result [data-act], #ct-result [data-act], #rc-result [data-act]").forEach(b => b.onclick = () => ACTIONS[b.dataset.act](d));
+  $("progress").querySelectorAll("[data-copy]").forEach(b => b.onclick = async () => {
+    const t = b.dataset.copy === "reg" ? S.deal.regResult.display_text : S.deal.contractResult.fix_message;
+    toast(await copy(t) ? "복사했어요." : "복사하지 못했어요."); });
 }
 const ACTIONS = {
   inquiry: d => inquirySheet(S.confirmed.id),
   parent: d => parentSheet(S.confirmed.id),
-  async precheck(d) {
-    const args = { room_id: S.confirmed.id };
-    $("progress").querySelectorAll("[data-pc]").forEach(el => { const v = el.value; if (v === "") return;
-      args[el.dataset.pc] = v === "true" ? true : v === "false" ? false : el.type === "number" ? Number(v) : v; });
-    $("pc-result").innerHTML = `<div class="loading" style="margin-top:12px">점검하고 있어요…</div>`;
-    try { const r = await tool("precheck_contract", args); S.precheck = { id: S.confirmed.id, r }; save(); $("pc-result").innerHTML = precheckView(r);
-          $("pc-result").querySelectorAll("[data-act]").forEach(b => b.onclick = () => ACTIONS[b.dataset.act](d)); }
-    catch (e) { $("pc-result").innerHTML = `<div class="empty">점검하지 못했어요.</div>`; }
+  async regcheck(d) {
+    const c = S.confirmed, box = $("reg-result");
+    box.innerHTML = `<div class="loading" style="margin-top:12px">점검하고 있어요… 건축물대장 조회까지 20초쯤 걸려요.</div>`;
+    try {
+      const r = await post({ kind: "registry", room_id: c.id, address: S.deal.address || undefined, ...(S.deal.reg || {}) });
+      S.deal.regResult = r; save(); box.innerHTML = regView(r); bindResult(d);
+    } catch (e) { box.innerHTML = `<div class="empty">점검하지 못했어요. 잠시 뒤 다시 눌러 주세요.</div>`; }
   },
-  sendcard() { const r = S.precheck && S.precheck.r; if (r && r.parent_link) kakaoShare(r.parent_share_text || "[집핏] 자취방 계약 전 점검 — 부모님 확인용", r.parent_link, "확인 카드 보기"); },
+  sendcard() { const r = S.deal.regResult; if (r && r.parent_link) kakaoShare(r.parent_share_text || "[집핏] 자취방 계약 전 점검 — 부모님 확인용", r.parent_link, "확인 카드 보기"); },
   docreq: () => docSheet("서류 요청 문자", "계약 전에 중개사·집주인에게 보낼 문자예요.", { kind: "서류 요청", room_ids: [S.confirmed.id] }),
+  pasteterms() {
+    if (!(S.deal.terms || []).length) return toast("'특약 만들기'를 먼저 눌러 주세요.");
+    const ta = $("progress").querySelector('[data-f="contract.terms_text"]'); ta.value = S.deal.terms.join("\n"); setPath("contract.terms_text", ta.value); save();
+  },
+  async contractcheck(d) {
+    const c = S.confirmed, k = S.deal.contract || {}, box = $("ct-result");
+    box.innerHTML = `<div class="loading" style="margin-top:12px">대조하고 있어요…</div>`;
+    const pick = (key, dflt) => (k[key] ?? dflt ?? undefined);
+    try {
+      const r = await post({ kind: "contract", room_id: c.id, owner_name: S.deal.ownerName, landlord_name: k.landlord_name, agent_contract: k.agent_contract === true,
+        registry_address: S.deal.address, contract_address: pick("contract_address", S.deal.address), deposit_manwon: pick("deposit_manwon", c.deposit),
+        down_payment_manwon: k.down_payment_manwon, middle_payment_manwon: k.middle_payment_manwon, balance_manwon: k.balance_manwon,
+        monthly_rent_manwon: c.deal === "전세" ? 0 : pick("monthly_rent_manwon", c.rent), contract_date: S.dates.contract || undefined,
+        balance_date: pick("balance_date", S.dates.moveIn || undefined), move_in_date: S.dates.moveIn || undefined,
+        special_terms: (k.terms_text || "").split("\n").map(x => x.trim()).filter(Boolean), account_holder: k.account_holder,
+        has_mortgage: ((S.deal.reg || {}).mortgage_max_claim_manwon || 0) > 0, parent_pays: true });
+      S.deal.contractResult = r; save(); box.innerHTML = contractView(r); bindResult(d);
+    } catch (e) { box.innerHTML = `<div class="empty">대조하지 못했어요.</div>`; }
+  },
+  sendfix() { const r = S.deal.contractResult; if (r && r.fix_message) kakaoShare(r.fix_message, location.origin + "/v2", "집핏에서 보기"); },
+  async recheck(d) {
+    const box = $("rc-result");
+    if (!S.deal.regResult) { toast("② 서류 확인에서 먼저 점검해 주세요."); return; }
+    box.innerHTML = `<div class="loading" style="margin-top:12px">비교하고 있어요…</div>`;
+    try { const r = await post({ kind: "recheck", before: S.deal.reg || {}, after: S.deal.recheck || {} });
+          S.deal.recheckResult = r; save(); box.innerHTML = recheckView(r); }
+    catch (e) { box.innerHTML = `<div class="empty">비교하지 못했어요.</div>`; }
+  },
+  donecard() { const c = S.confirmed;
+    kakaoShare(`[집핏] 자취방 계약을 무사히 마쳤어요\n${c.title} (${c.id})\n${c.price}\n잔금 송금, 전입신고·확정일자 완료${S.dates.moveIn ? `\n입주일 ${S.dates.moveIn}` : ""}`, location.origin + "/v2", "집핏에서 보기"); },
   price: () => {
     const c = S.confirmed;
     sheet({ title: "가격 조정 문자", sub: "원하는 금액을 넣으면 실거래 시세를 근거로 문자를 써 드려요.",
@@ -774,8 +880,7 @@ const ACTIONS = {
       catch (e) { $("pr-out").innerHTML = `<div class="empty">만들지 못했어요.</div>`; } };
   },
   async terms() {
-    const c = S.confirmed, r0 = S.precheck && S.precheck.id === c.id ? S.precheck.r : null;
-    const hasMortgage = !!(r0 && (r0.findings || []).some(f => /근저당|부채/.test(f.item) && f.level !== "안전"));
+    const c = S.confirmed, hasMortgage = ((S.deal.reg || {}).mortgage_max_claim_manwon || 0) > 0;
     sheet({ title: "특약", sub: "필수는 꼭, 권장은 가능하면, 상황별은 해당될 때 넣어요. ○○는 실제 내용으로 바꿔 주세요.", body: `<div class="loading">만들고 있어요…</div>` });
     try {
       const r = await tool("draft_special_terms", { room_id: c.id, has_mortgage: hasMortgage, early_leave_possible: true, contract_months: +S.profile.months || 12,
@@ -784,6 +889,7 @@ const ACTIONS = {
       const grp = { 필수: [], 권장: [], 상황별: [] };
       for (const t of r.terms || []) (MUST.includes(t.tag) ? grp.필수 : REC.includes(t.tag) ? grp.권장 : grp.상황별).push(t);
       const all = Object.values(grp).flat();
+      S.deal.terms = all.map(t => t.text); save();
       $("sh-body").innerHTML = Object.entries(grp).filter(([, v]) => v.length).map(([k, v]) => `<div class="grp"><h5><span class="bd ${k === "필수" ? "bad" : k === "권장" ? "info" : ""}">${k}</span></h5>
         ${v.map(t => `<div class="term"><b>${esc(t.tag)}</b>${esc(t.text)}</div>`).join("")}</div>`).join("");
       $("sh-foot").insertAdjacentHTML("afterbegin", textFoot(() => all.map((t, i) => `${i + 1}. ${t.text}`).join("\n")));
@@ -814,6 +920,7 @@ function render() { window.scrollTo(0, 0); if (S.confirmed) renderProgress(); el
   S.byId = new Map(S.pins.map(p => [p.id, p]));
   if (S.confirmed && !S.byId.has(S.confirmed.id)) S.confirmed = null;
   S.step = Math.max(0, Math.min(STEPS.length - 1, +S.step || 0));
+  if (!S.deal || (S.confirmed && S.deal.id !== S.confirmed.id)) S.deal = { id: S.confirmed ? S.confirmed.id : null };
   render();
   loadKakao();
 })();

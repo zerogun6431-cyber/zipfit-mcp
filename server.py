@@ -424,6 +424,81 @@ async def web_app_v2(request: Request) -> HTMLResponse:
     return HTMLResponse(v2_html(dongs))
 
 
+def _b(v: Any) -> bool | None:
+    return v if isinstance(v, bool) else None
+
+
+def _i(v: Any) -> int | None:
+    if isinstance(v, bool) or v in (None, ""):
+        return None
+    try:
+        return int(float(v))
+    except (TypeError, ValueError):
+        return None
+
+
+def _s(v: Any, n: int = 200) -> str | None:
+    return str(v)[:n] if isinstance(v, (str, int)) and str(v).strip() else None
+
+
+@mcp.custom_route("/api/v2/check", methods=["POST"])
+async def api_v2_check(request: Request) -> JSONResponse:
+    """웹 /v2 전용 계약 단계 점검(등기부 묶음 판정 · 계약서 대조 · 잔금 날 재점검). MCP 도구는 바꾸지 않는다."""
+    from zipfit import contract_flow
+    try:
+        body = await request.json()
+        assert isinstance(body, dict)
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": "bad_json"}, status_code=400)
+    kind = body.get("kind")
+    if kind == "registry":
+        result = await precheck_contract(
+            room_id=_s(body.get("room_id"), 10), address=_s(body.get("address")),
+            deposit_manwon=_i(body.get("deposit_manwon")), monthly_rent_manwon=_i(body.get("monthly_rent_manwon")),
+            owner_matches_landlord=_b(body.get("owner_matches_landlord")), trust_registered=_b(body.get("trust_registered")),
+            seizure_or_auction=_b(body.get("seizure_or_auction")), mortgage_max_claim_manwon=_i(body.get("mortgage_max_claim_manwon")),
+            mortgage_set_date=_s(body.get("mortgage_set_date"), 10), senior_deposits_manwon=_i(body.get("senior_deposits_manwon")),
+            estimated_value_manwon=_i(body.get("estimated_value_manwon")), illegal_building=_b(body.get("illegal_building")),
+            tax_arrears_checked=_b(body.get("tax_arrears_checked")), broker_checked=_b(body.get("broker_checked")))
+        if not result.get("ok", True) or "findings" not in result:
+            return JSONResponse(result)
+        return JSONResponse(contract_flow.registry_report(
+            result, injunction=body.get("injunction"), provisional=body.get("provisional"),
+            lease_registration=body.get("lease_registration"), id_checked=body.get("id_checked"),
+            fixed_date_info=body.get("fixed_date_info"), senior_known=_i(body.get("senior_deposits_manwon")) is not None,
+            owner_matches=body.get("owner_matches_landlord"), trust=body.get("trust_registered"), seizure=body.get("seizure_or_auction"),
+            tax_checked=body.get("tax_arrears_checked"), broker_checked=body.get("broker_checked")))
+    if kind == "contract":
+        room = None
+        if _s(body.get("room_id"), 10):
+            try:
+                room = await store.get(_s(body.get("room_id"), 10))
+            except RoomsUnavailable:
+                room = None
+        terms = body.get("special_terms")
+        terms = [str(t)[:500] for t in terms[:30]] if isinstance(terms, list) else []
+        return JSONResponse(contract_flow.contract_check(
+            owner_name=_s(body.get("owner_name"), 40), landlord_name=_s(body.get("landlord_name"), 40),
+            agent_contract=body.get("agent_contract") is True,
+            registry_address=_s(body.get("registry_address")), contract_address=_s(body.get("contract_address")),
+            listed_deposit=room.deposit if room else None, listed_rent=room.rent if room else None,
+            deposit=_i(body.get("deposit_manwon")), down_payment=_i(body.get("down_payment_manwon")),
+            middle_payment=_i(body.get("middle_payment_manwon")), balance=_i(body.get("balance_manwon")),
+            rent=_i(body.get("monthly_rent_manwon")), contract_date=_s(body.get("contract_date"), 10),
+            balance_date=_s(body.get("balance_date"), 10), move_in_date=_s(body.get("move_in_date"), 10),
+            special_terms=terms, account_holder=_s(body.get("account_holder"), 40),
+            has_mortgage=body.get("has_mortgage") is True, parent_pays=body.get("parent_pays") is not False))
+    if kind == "recheck":
+        before, after = body.get("before"), body.get("after")
+        if not isinstance(before, dict) or not isinstance(after, dict):
+            return JSONResponse({"ok": False, "error": "need_before_after"}, status_code=400)
+        clean = lambda d: {k: (_i(v) if k == "mortgage_max_claim_manwon" else _b(v)) for k, v in d.items()  # noqa: E731
+                           if k in ("owner_same", "seizure_or_auction", "trust_registered", "injunction", "provisional",
+                                    "lease_registration", "mortgage_max_claim_manwon")}
+        return JSONResponse(contract_flow.balance_recheck(clean(before), clean(after)))
+    return JSONResponse({"ok": False, "error": "unknown_kind"}, status_code=400)
+
+
 @mcp.custom_route("/api/rooms", methods=["GET"])
 async def api_rooms(request: Request) -> JSONResponse:
     from zipfit.webapp import api_rooms as build
@@ -478,6 +553,7 @@ def build_app():
             Route("/ics", ics, methods=["GET"]),
             Route("/app", web_app, methods=["GET"]),
             Route("/v2", web_app_v2, methods=["GET"]),
+            Route("/api/v2/check", api_v2_check, methods=["POST"]),
             Route("/card", parent_card_page, methods=["GET"]),
             Route("/api/rooms", api_rooms, methods=["GET"]),
             Route("/", landing, methods=["GET"]),
