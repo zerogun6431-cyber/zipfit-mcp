@@ -34,6 +34,7 @@ Be My Agent 빌더 Agent '집핏 ZipFit' (slug zipfit, 변경 불가)
 - `zipfit/simple_mcp.py`: Vercel(서버리스)용 무상태 JSON-RPC 처리기. `VERCEL` 또는 `ZIPFIT_SIMPLE_MCP` 환경 변수가 있으면 사용, 아니면 공식 SDK의 streamable HTTP.
 - `zipfit/landing.py`: 첫 화면(/) 소개·상태·방 찾기 체험 페이지.
 - `zipfit/webapp.py`: /app 지도 웹과 /api/rooms. 예전 웹 데모(zipfit-sigma.vercel.app)를 대신한다.
+- `zipfit/webapp_v2.py`: /v2 개편안 시안(인터페이스만). 확정 전 탐색(조건·시세/주의 배지·부모님 점검사항·맞춤 중개사 문의·비교표) / 확정 후 6단계 진행(체크리스트·D-day·단계별 문서). 기존 도구를 /mcp로 부르고, 맞춤 문의 질문 고르기·부모님 점검사항 구성·내용증명 초안은 아직 JS에 있음(확정되면 도구로 옮길 것). 진행 상태는 브라우저 localStorage에만 저장.
 - `zipfit/share.py`: 부모님 확인 카드 링크. 점검 인자(주소 제외)를 base64 토큰으로 담고, /card가 같은 값으로 점검을 다시 계산해 보여 준다. 카톡 공유는 /app과 /card의 "카톡으로 보내기" 버튼: Kakao.Share(텍스트 200자) → 없으면 공유 시트·복사. 카카오 콘솔 [제품 링크 관리] > [웹 도메인]에 사이트 주소 등록 필요.
 - `zipfit/diagnose.py`: `/healthz?check=1` 키 연결 점검(실제 API를 한 번씩 호출, 30초에 1회).
 - `tools/convert_db.py`: 매물 DB 엑셀 → data/rooms.json. 출처 링크·출처 ID·중개사 이름·전화번호·주소는 옮기지 않는다. 엑셀 원본은 커밋 금지(.gitignore).
