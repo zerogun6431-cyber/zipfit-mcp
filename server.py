@@ -414,6 +414,16 @@ async def web_app(request: Request) -> HTMLResponse:
     return HTMLResponse(app_html(dongs))
 
 
+@mcp.custom_route("/v2", methods=["GET"])
+async def web_app_v2(request: Request) -> HTMLResponse:
+    from zipfit.webapp_v2 import v2_html
+    try:
+        dongs = sorted({r.dong for r in await store.all()})
+    except RoomsUnavailable:
+        dongs = []
+    return HTMLResponse(v2_html(dongs))
+
+
 @mcp.custom_route("/api/rooms", methods=["GET"])
 async def api_rooms(request: Request) -> JSONResponse:
     from zipfit.webapp import api_rooms as build
@@ -467,6 +477,7 @@ def build_app():
             Route("/healthz", healthz, methods=["GET"]),
             Route("/ics", ics, methods=["GET"]),
             Route("/app", web_app, methods=["GET"]),
+            Route("/v2", web_app_v2, methods=["GET"]),
             Route("/card", parent_card_page, methods=["GET"]),
             Route("/api/rooms", api_rooms, methods=["GET"]),
             Route("/", landing, methods=["GET"]),

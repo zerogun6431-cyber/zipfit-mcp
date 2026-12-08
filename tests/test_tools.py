@@ -174,6 +174,15 @@ def test_web_app_api_and_page(monkeypatch):
     assert '"kakaoKey": ""' in webapp.app_html()
 
 
+def test_web_app_v2_page(monkeypatch):
+    from zipfit import webapp_v2
+    monkeypatch.setenv("KAKAO_JS_KEY", 'k"</script>')
+    html = webapp_v2.v2_html(["창천동"])
+    assert "__CONFIG__" not in html and "</script>\"" not in html and '"kakaoKey": "k\\"\\u003c/script>"' in html
+    for word in ("부모님 점검사항", "중개사에게 문의", "비교함 담기", "이 방으로 진행", "서류 확인", "잔금·입주", "퇴실"):
+        assert word in html
+
+
 def test_convert_db_row_and_snapshot_has_no_private_fields():
     import json as _json
     from tools.convert_db import convert_row
