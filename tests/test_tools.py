@@ -401,3 +401,21 @@ def test_api_v2_check_endpoint(monkeypatch):
     assert r["verdict"] == "위험"
     assert client.post("/api/v2/check", json={"kind": "nope"}).status_code == 400
     assert client.post("/api/v2/check", content=b"not json").status_code == 400
+
+
+def test_chat_page_and_relay(monkeypatch):
+    monkeypatch.setenv("ZIPFIT_SIMPLE_MCP", "1")
+    monkeypatch.delenv("BMA_API_KEY", raising=False)
+    monkeypatch.setenv("CHAT_PASSCODE", "pw")
+    from starlette.testclient import TestClient
+    import importlib, server as srv
+    from zipfit import chat_page
+    client = TestClient(importlib.reload(srv).build_app())
+    html = client.get("/chat").text
+    assert "새 대화" in html and "sierra-a89fa-68a711.agent.be-myagent.ai" in html and "pk_" not in html
+    assert client.post("/api/chat", json={"message": "hi", "session_id": "s"}).status_code == 401
+    r = client.post("/api/chat", json={"message": "hi", "session_id": "s"}, headers={"X-Pass": "pw"}).json()
+    assert r["ok"] is False and "BMA_API_KEY" in r["error"]          # 키가 없으면 친절한 안내
+    assert chat_page._text({"outputs": [{"outputs": [{"results": {"message": {"text": "답"}}}]}]}) == "답"
+    monkeypatch.setenv("BMA_AGENT_URL", "https://x.agent.be-myagent.ai")
+    assert chat_page.agent_url() == "https://x.agent.be-myagent.ai/agent/v1/run"

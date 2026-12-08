@@ -414,6 +414,32 @@ async def web_app(request: Request) -> HTMLResponse:
     return HTMLResponse(app_html(dongs))
 
 
+@mcp.custom_route("/chat", methods=["GET"])
+async def chat_page(request: Request) -> HTMLResponse:
+    """빌더 운영 엔드포인트 시험용 채팅 페이지(채팅만)."""
+    from zipfit.chat_page import chat_html
+    return HTMLResponse(chat_html())
+
+
+@mcp.custom_route("/api/chat", methods=["POST"])
+async def api_chat(request: Request) -> JSONResponse:
+    """/chat 페이지 → 빌더 운영 엔드포인트 중계. API 키는 서버 환경 변수에만 둔다."""
+    import asyncio
+    from zipfit.chat_page import call_agent
+    code = (os.environ.get("CHAT_PASSCODE") or "").strip()
+    if code and not hmac.compare_digest(request.headers.get("x-pass", ""), code):
+        return JSONResponse({"ok": False, "error": "비밀번호가 필요해요."}, status_code=401)
+    try:
+        body = await request.json()
+        msg = str(body.get("message", "")).strip()[:4000]
+        sid = str(body.get("session_id", "")).strip()[:80]
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": "요청을 읽지 못했어요."}, status_code=400)
+    if not msg or not sid:
+        return JSONResponse({"ok": False, "error": "메시지와 세션이 필요해요."}, status_code=400)
+    return JSONResponse(await asyncio.to_thread(call_agent, msg, sid))
+
+
 @mcp.custom_route("/v2", methods=["GET"])
 async def web_app_v2(request: Request) -> HTMLResponse:
     from zipfit.webapp_v2 import v2_html
@@ -553,6 +579,8 @@ def build_app():
             Route("/ics", ics, methods=["GET"]),
             Route("/app", web_app, methods=["GET"]),
             Route("/v2", web_app_v2, methods=["GET"]),
+            Route("/chat", chat_page, methods=["GET"]),
+            Route("/api/chat", api_chat, methods=["POST"]),
             Route("/api/v2/check", api_v2_check, methods=["POST"]),
             Route("/card", parent_card_page, methods=["GET"]),
             Route("/api/rooms", api_rooms, methods=["GET"]),
