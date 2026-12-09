@@ -421,3 +421,83 @@ def test_chat_page_and_relay(monkeypatch):
     assert chat_page._text({"outputs": [{"outputs": [{"results": {"message": {"text": "답"}}}]}]}) == "답"
     monkeypatch.setenv("BMA_AGENT_URL", "https://x.agent.be-myagent.ai")
     assert chat_page.agent_url() == "https://x.agent.be-myagent.ai/agent/v1/run"
+
+
+def test_lab_page_and_turn(monkeypatch):
+    """/lab: 빌더와 같은 구조(모델 + 지시문 + MCP 도구, 글만 남는 기록)를 가짜 MCP·가짜 Anthropic으로 한 턴 돌려 본다."""
+    import io, json as _json, importlib
+    from starlette.testclient import TestClient
+    import server as srv
+    from zipfit import lab
+
+    # 기록: 글만 남기고, 같은 역할은 합치고, assistant로 시작하면 버린다
+    msgs = lab.build_messages([{"role": "assistant", "text": "x"}, {"role": "user", "text": "a"},
+                               {"role": "user", "text": "b"}, {"role": "assistant", "text": "c"}], "d")
+    assert [m["role"] for m in msgs] == ["user", "assistant", "user"] and msgs[0]["content"] == "a\n\nb"
+    # SSE 응답에서 id가 맞는 메시지 꺼내기
+    sse = 'event: message\ndata: {"jsonrpc":"2.0","id":2,"result":{"tools":[]}}\n\n'
+    assert lab.parse_rpc(sse, "text/event-stream", 2)["result"] == {"tools": []}
+    assert lab.mcp_url("dev") and lab.mcp_url("http://evil") is None          # 정해진 MCP 주소만
+
+    calls = {"anthropic": 0, "tool_args": None, "sent": []}
+
+    class Resp(io.BytesIO):
+        def __init__(self, body, ctype="application/json", sid=None):
+            super().__init__(body.encode())
+            self.headers = {"content-type": ctype, **({"mcp-session-id": sid} if sid else {})}
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def fake_urlopen(req, timeout=None):
+        body = _json.loads(req.data.decode())
+        if req.full_url.startswith("https://api.anthropic.com"):
+            calls["anthropic"] += 1
+            calls["sent"].append(body)
+            assert req.headers.get("X-api-key") == "sk-test" and body["model"] == "claude-sonnet-5-5"
+            if calls["anthropic"] == 1:
+                return Resp(_json.dumps({"stop_reason": "tool_use", "usage": {"input_tokens": 10, "output_tokens": 5},
+                    "content": [{"type": "tool_use", "id": "t1", "name": "recommend_rooms", "input": {"base_place": "연세대"}}]}))
+            return Resp(_json.dumps({"stop_reason": "end_turn", "usage": {"input_tokens": 20, "output_tokens": 7},
+                                     "content": [{"type": "text", "text": "1위 창천동 원룸 (매물 L039)"}]}))
+        m = body.get("method")
+        if m == "initialize":
+            return Resp(_json.dumps({"jsonrpc": "2.0", "id": body["id"], "result": {}}), sid="S1")
+        if m == "notifications/initialized":
+            return Resp("")
+        assert req.headers.get("Mcp-session-id") == "S1"
+        if m == "tools/list":
+            data = {"jsonrpc": "2.0", "id": body["id"], "result": {"tools": [
+                {"name": "recommend_rooms", "description": "방 추천", "inputSchema": {"type": "object", "properties": {"base_place": {"type": "string"}}}}]}}
+            return Resp("event: message\ndata: " + _json.dumps(data) + "\n\n", ctype="text/event-stream")
+        if m == "tools/call":
+            calls["tool_args"] = body["params"]
+            return Resp(_json.dumps({"jsonrpc": "2.0", "id": body["id"], "result": {"content": [{"type": "text", "text": "L039 창천동"}]}}))
+        raise AssertionError(m)
+
+    monkeypatch.setattr(lab.urllib.request, "urlopen", fake_urlopen)
+    lab._tools_cache.clear()
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert "ANTHROPIC_API_KEY" in lab.run_turn("지시문", [], "hi", "dev")["error"]
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    r = lab.run_turn("지시문", [{"role": "user", "text": "전"}, {"role": "assistant", "text": "답"}], "연세대 방", "dev")
+    assert r["ok"] and r["text"].startswith("1위") and calls["tool_args"] == {"name": "recommend_rooms", "arguments": {"base_place": "연세대"}}
+    assert r["trace"][0]["tool"] == "recommend_rooms" and r["usage"] == {"input": 30, "output": 12}
+    summ = lab.tool_summary("dev")
+    assert summ["ok"] and summ["tools"][0] == {"name": "recommend_rooms", "params": ["base_place"], "required": []}
+    first = calls["sent"][0]
+    assert first["system"] == "지시문" and first["tools"][0]["input_schema"]["properties"]
+    assert [m["role"] for m in first["messages"]] == ["user", "assistant", "user"]   # 이전 턴은 글만
+    assert calls["sent"][1]["messages"][-1]["content"][0]["type"] == "tool_result"
+
+    # 라우트: 비밀번호가 없으면 닫혀 있고, 틀리면 401, 페이지에 키가 없다
+    monkeypatch.setenv("ZIPFIT_SIMPLE_MCP", "1")
+    monkeypatch.delenv("LAB_PASSCODE", raising=False)
+    monkeypatch.delenv("CHAT_PASSCODE", raising=False)
+    client = TestClient(importlib.reload(srv).build_app())
+    html = client.get("/lab").text
+    assert "function md(" in html and "sk-test" not in html and "zipfit-dev" in html
+    payload = {"message": "hi", "system": "s", "history": [], "mcp": "dev"}
+    assert client.post("/api/lab/chat", json=payload).status_code == 403
+    monkeypatch.setenv("LAB_PASSCODE", "pw")
+    assert client.post("/api/lab/chat", json=payload, headers={"X-Pass": "no"}).status_code == 401
+    assert client.post("/api/lab/chat", json={**payload, "system": " "}, headers={"X-Pass": "pw"}).status_code == 400

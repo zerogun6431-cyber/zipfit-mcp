@@ -36,6 +36,7 @@ Be My Agent 빌더 Agent '집핏 ZipFit' (slug zipfit, 변경 불가)
 - `zipfit/webapp.py`: /app 지도 웹과 /api/rooms. 예전 웹 데모(zipfit-sigma.vercel.app)를 대신한다.
 - `zipfit/webapp_v2.py`: /v2 개편안 시안(인터페이스만). 확정 전 탐색(조건·시세/주의 배지·부모님 점검사항·맞춤 중개사 문의·비교표) / 확정 후 4단계 진행(방 보러 가기·서류 확인·계약·잔금·전입신고, 체크리스트·D-day·단계별 문서). 범위는 계약을 무사히 마치는 것까지(거주·퇴실은 다루지 않음). 기존 도구를 /mcp로 부르고, 맞춤 문의 질문 고르기·부모님 점검사항 구성은 아직 JS에 있음(확정되면 도구로 옮길 것). 진행 상태는 브라우저 localStorage에만 저장.
 - `zipfit/contract_flow.py` + `POST /api/v2/check`(웹 /v2 전용, MCP 도구 아님): kind=registry(등기체크: precheck 결과를 소유권·집주인·담보와 보증금·건물 묶음으로, 사유 코드·다음 행동, 가처분·가등기·임차권등기·신분증·확정일자 부여현황 추가, 모르는 값은 '없음'으로 안 봄, 위험 시 보호 문구 교체) / contract(계약똑똑: 임대인=소유자, 주소, 계약금+잔금=보증금, 날짜, 예금주, 필수 특약 누락, 불리한 문구 → 수정 요청 문장) / recheck(잔금 날 등기부 재점검). 확정되면 precheck_contract 확장·check_contract 도구로 옮긴다.
+- `zipfit/lab.py` + `GET /lab`, `POST /api/lab/chat`, `GET /api/lab/tools?mcp=dev|hosted`: 지시문 시험장. 빌더 '집핏'과 같은 구조(claude-sonnet-5-5 + 붙여 넣은 지시문 + MCP 도구, 이전 턴은 글만 넘김)를 빌더 밖에서 돌린다. 지시문은 저장소에 두지 않고 브라우저에만. MCP 주소는 zipfit-dev(zipfit-sigma)·hosted zipfit 두 개만. 환경 변수 ANTHROPIC_API_KEY·LAB_PASSCODE(없으면 /api/lab/chat 닫힘). '새 대화로 3번'으로 재실행 일관성 비교.
 - `zipfit/share.py`: 부모님 확인 카드 링크. 점검 인자(주소 제외)를 base64 토큰으로 담고, /card가 같은 값으로 점검을 다시 계산해 보여 준다. 카톡 공유는 /app과 /card의 "카톡으로 보내기" 버튼: Kakao.Share(텍스트 200자) → 없으면 공유 시트·복사. 카카오 콘솔 [제품 링크 관리] > [웹 도메인]에 사이트 주소 등록 필요.
 - `zipfit/diagnose.py`: `/healthz?check=1` 키 연결 점검(실제 API를 한 번씩 호출, 30초에 1회).
 - `tools/convert_db.py`: 매물 DB 엑셀 → data/rooms.json. 출처 링크·출처 ID·중개사 이름·전화번호·주소는 옮기지 않는다. 엑셀 원본은 커밋 금지(.gitignore).

@@ -440,6 +440,44 @@ async def api_chat(request: Request) -> JSONResponse:
     return JSONResponse(await asyncio.to_thread(call_agent, msg, sid))
 
 
+@mcp.custom_route("/lab", methods=["GET"])
+async def lab_page(request: Request) -> HTMLResponse:
+    """지시문 시험장: 빌더 '집핏'과 같은 구조(모델 + 지시문 + MCP 도구 + 글만 남는 대화 기록)를 빌더 밖에서 돌린다."""
+    from zipfit.lab import lab_html
+    return HTMLResponse(lab_html())
+
+
+@mcp.custom_route("/api/lab/chat", methods=["POST"])
+async def api_lab_chat(request: Request) -> JSONResponse:
+    """/lab → Anthropic API + MCP 도구 한 턴. 비밀번호(LAB_PASSCODE 또는 CHAT_PASSCODE)가 없으면 열지 않는다."""
+    import asyncio
+    from zipfit.lab import passcode, run_turn
+    code = passcode()
+    if not code:
+        return JSONResponse({"ok": False, "error": "서버에 LAB_PASSCODE 가 없어서 시험장을 열 수 없어요(API 키 보호)."}, status_code=403)
+    if not hmac.compare_digest(request.headers.get("x-pass", ""), code):
+        return JSONResponse({"ok": False, "error": "비밀번호가 필요해요."}, status_code=401)
+    try:
+        body = await request.json()
+        msg = str(body.get("message", "")).strip()[:4000]
+        system = str(body.get("system", ""))[:40000]
+        history = body.get("history") or []
+        mcp_name = str(body.get("mcp", "dev"))
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": "요청을 읽지 못했어요."}, status_code=400)
+    if not msg or not system.strip() or not isinstance(history, list):
+        return JSONResponse({"ok": False, "error": "메시지와 지시문이 필요해요."}, status_code=400)
+    return JSONResponse(await asyncio.to_thread(run_turn, system, history, msg, mcp_name))
+
+
+@mcp.custom_route("/api/lab/tools", methods=["GET"])
+async def api_lab_tools(request: Request) -> JSONResponse:
+    """시험장이 쓰는 MCP 서버의 도구·인자 이름(읽기 전용). ?mcp=dev|hosted"""
+    import asyncio
+    from zipfit.lab import tool_summary
+    return JSONResponse(await asyncio.to_thread(tool_summary, request.query_params.get("mcp", "dev")))
+
+
 @mcp.custom_route("/v2", methods=["GET"])
 async def web_app_v2(request: Request) -> HTMLResponse:
     from zipfit.webapp_v2 import v2_html
@@ -581,6 +619,9 @@ def build_app():
             Route("/v2", web_app_v2, methods=["GET"]),
             Route("/chat", chat_page, methods=["GET"]),
             Route("/api/chat", api_chat, methods=["POST"]),
+            Route("/lab", lab_page, methods=["GET"]),
+            Route("/api/lab/chat", api_lab_chat, methods=["POST"]),
+            Route("/api/lab/tools", api_lab_tools, methods=["GET"]),
             Route("/api/v2/check", api_v2_check, methods=["POST"]),
             Route("/card", parent_card_page, methods=["GET"]),
             Route("/api/rooms", api_rooms, methods=["GET"]),
