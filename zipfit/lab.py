@@ -147,7 +147,7 @@ def to_claude_tools(mcp_tools: list[dict]) -> list[dict]:
     return out
 
 
-def tool_summary(mcp_name: str) -> dict:
+def tool_summary(mcp_name: str, full: bool = False) -> dict:
     """MCP 서버의 도구 이름과 인자 이름(지시문의 인자 이름이 맞는지 확인용). 읽기만 한다."""
     url = mcp_url(mcp_name)
     if not url:
@@ -159,8 +159,12 @@ def tool_summary(mcp_name: str) -> dict:
     out = []
     for t in tools:
         sch = t.get("inputSchema") or {}
-        out.append({"name": t.get("name"), "params": sorted((sch.get("properties") or {}).keys()),
-                    "required": sch.get("required") or []})
+        item = {"name": t.get("name"), "params": sorted((sch.get("properties") or {}).keys()),
+                "required": sch.get("required") or []}
+        if full:
+            item["description"] = t.get("description") or ""
+            item["schema"] = sch.get("properties") or {}
+        out.append(item)
     return {"ok": True, "mcp": mcp_name, "url": url, "tools": out}
 
 

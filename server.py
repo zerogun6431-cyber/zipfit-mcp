@@ -475,7 +475,8 @@ async def api_lab_tools(request: Request) -> JSONResponse:
     """시험장이 쓰는 MCP 서버의 도구·인자 이름(읽기 전용). ?mcp=dev|hosted"""
     import asyncio
     from zipfit.lab import tool_summary
-    return JSONResponse(await asyncio.to_thread(tool_summary, request.query_params.get("mcp", "dev")))
+    q = request.query_params
+    return JSONResponse(await asyncio.to_thread(tool_summary, q.get("mcp", "dev"), q.get("full") == "1"))
 
 
 @mcp.custom_route("/v2", methods=["GET"])
