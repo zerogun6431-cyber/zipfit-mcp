@@ -503,6 +503,51 @@ def test_lab_page_and_turn(monkeypatch):
     assert client.post("/api/lab/chat", json={**payload, "system": " "}, headers={"X-Pass": "pw"}).status_code == 400
 
 
+def _bma_response():
+    """2026-12-10 직접 호출에서 확인한 운영 엔드포인트 응답 모양."""
+    contents = [
+        {"type": "text", "text": "신촌역에서 500m 이내"},
+        {"type": "tool_use", "name": "recommend_rooms",
+         "tool_input": {"base_place": "신촌역", "radius_m": 500, "max_rent": 60},
+         "output": {"content": [{"type": "text", "text": '{"ok": false, "안내": "어느 쪽 기준으로 찾을지 물어보세요"}'}]},
+         "error": None},
+        {"type": "text", "text": "신촌역이 두 곳이에요."},
+    ]
+    message = {"text": "신촌역이 두 곳이에요.", "data": {"content_blocks": [{"contents": contents}]}}
+    return {"outputs": [{"outputs": [{"results": {"message": message}}]}]}
+
+
+def test_tool_calls_extracted():
+    from zipfit import chat_page
+    tools = chat_page._tool_calls(_bma_response())
+    assert len(tools) == 1 and tools[0]["name"] == "recommend_rooms"
+    assert '"base_place": "신촌역"' in tools[0]["input"] and '"radius_m": 500' in tools[0]["input"]
+    assert "어느 쪽 기준으로 찾을지 물어보세요" in tools[0]["output"] and tools[0]["error"] is None
+    assert chat_page._tool_calls({"outputs": [{"outputs": [{"results": {"message": {"text": "답"}}}] }]}) == []
+    assert chat_page._tool_calls({}) == [] and chat_page._tool_calls(None) == []
+
+
+def test_call_agent_returns_tools(monkeypatch):
+    import io, json as _json
+    from zipfit import chat_page
+    monkeypatch.setenv("BMA_API_KEY", "k-test")
+    monkeypatch.setenv("BMA_AGENT_URL", "https://x.agent.be-myagent.ai")
+
+    class Resp(io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def fake_urlopen(req, timeout=None):
+        assert req.headers.get("X-api-key") == "k-test"
+        assert _json.loads(req.data.decode())["session_id"] == "s1"
+        return Resp(_json.dumps(_bma_response()).encode())
+
+    monkeypatch.setattr(chat_page.urllib.request, "urlopen", fake_urlopen)
+    r = chat_page.call_agent("신촌역", "s1")
+    assert r["ok"] is True and r["text"] == "신촌역이 두 곳이에요." and len(r["tools"]) == 1
+    assert r["tools"][0]["name"] == "recommend_rooms" and r["seconds"] >= 0
+
+
 def test_chat_store_clean():
     from zipfit import chat_store
     c = chat_store.clean({"sid": "web-1", "author": "건", "name": "신촌 방 찾기", "started": "2026-12-10T05:00:00Z",
@@ -510,6 +555,23 @@ def test_chat_store_clean():
                                     {"role": "hack", "text": "x"}]})
     assert c["author"] == "건" and c["name"] == "신촌 방 찾기" and [t["role"] for t in c["turns"]] == ["user", "ai"] and c["turns"][1]["seconds"] == 1.2
     assert chat_store.clean({"sid": "", "turns": []}) is None
+
+
+def test_chat_store_clean_keeps_tool_calls():
+    from zipfit import chat_store
+    long_out = "x" * 5000
+    c = chat_store.clean({"sid": "web-2", "author": "건", "started": "2026-12-10T05:00:00Z",
+                          "turns": [{"role": "ai", "text": "답", "seconds": 2, "at": "y",
+                                     "tools": [{"name": "recommend_rooms", "input": {"base_place": "신촌역"}, "output": long_out, "error": None},
+                                               {"name": "", "input": {}, "output": "x"},
+                                               {"name": "find_place", "input": "not-a-dict", "output": "ok"}]}]})
+    tools = c["turns"][0]["tools"]
+    assert [t["name"] for t in tools] == ["recommend_rooms", "find_place"]
+    assert len(tools[0]["output"]) == 2000 and '"base_place": "신촌역"' in tools[0]["input"]
+    assert tools[1]["input"] == "not-a-dict"
+    c2 = chat_store.clean({"sid": "web-3", "started": "2026-12-10T05:00:00Z",
+                           "turns": [{"role": "ai", "text": "답", "seconds": 1, "at": "y", "tools": []}]})
+    assert "tools" not in c2["turns"][0]
 
 
 def test_api_chats_disabled(monkeypatch):
