@@ -440,6 +440,36 @@ async def api_chat(request: Request) -> JSONResponse:
     return JSONResponse(await asyncio.to_thread(call_agent, msg, sid))
 
 
+@mcp.custom_route("/api/chats", methods=["GET", "POST"])
+async def api_chats(request: Request) -> JSONResponse:
+    """/chat 팀 공유 기록. GET: 목록(?sid= 이면 한 대화), POST: {conv} 저장 또는 {delete: sid} 삭제."""
+    import asyncio
+    from zipfit import chat_store
+    code = (os.environ.get("CHAT_PASSCODE") or "").strip()
+    if code and not hmac.compare_digest(request.headers.get("x-pass", ""), code):
+        return JSONResponse({"ok": False, "error": "비밀번호가 필요해요."}, status_code=401)
+    if not chat_store.enabled():
+        return JSONResponse({"ok": False, "shared": False, "error": "공유 저장소가 연결되지 않았어요."})
+    try:
+        if request.method == "GET":
+            sid = request.query_params.get("sid", "").strip()
+            if sid:
+                c = await asyncio.to_thread(chat_store.get, sid)
+                return JSONResponse({"ok": bool(c), "shared": True, "conv": c})
+            return JSONResponse({"ok": True, "shared": True, "items": await asyncio.to_thread(chat_store.summaries)})
+        body = await request.json()
+        if body.get("delete"):
+            await asyncio.to_thread(chat_store.delete, str(body["delete"]))
+            return JSONResponse({"ok": True, "shared": True})
+        conv = chat_store.clean(body.get("conv") or {})
+        if not conv:
+            return JSONResponse({"ok": False, "shared": True, "error": "저장할 대화가 없어요."}, status_code=400)
+        await asyncio.to_thread(chat_store.save, conv)
+        return JSONResponse({"ok": True, "shared": True})
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "shared": True, "error": f"공유 저장소 오류 ({type(e).__name__})"})
+
+
 @mcp.custom_route("/lab", methods=["GET"])
 async def lab_page(request: Request) -> HTMLResponse:
     """지시문 시험장: 빌더 '집핏'과 같은 구조(모델 + 지시문 + MCP 도구 + 글만 남는 대화 기록)를 빌더 밖에서 돌린다."""
@@ -620,6 +650,7 @@ def build_app():
             Route("/v2", web_app_v2, methods=["GET"]),
             Route("/chat", chat_page, methods=["GET"]),
             Route("/api/chat", api_chat, methods=["POST"]),
+            Route("/api/chats", api_chats, methods=["GET", "POST"]),
             Route("/lab", lab_page, methods=["GET"]),
             Route("/api/lab/chat", api_lab_chat, methods=["POST"]),
             Route("/api/lab/tools", api_lab_tools, methods=["GET"]),
