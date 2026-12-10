@@ -5,6 +5,8 @@
 - 브라우저는 /api/chat 만 부르고, 서버가 빌더 엔드포인트를 대신 부른다. API 키는 Vercel 환경 변수 BMA_API_KEY(또는 BMATEST_API_KEY)에만 둔다.
 - 대화마다 세션 ID를 새로 만들어 X-Session-Id 로 보낸다(같은 대화는 기억, '새 대화'는 처음부터).
 - CHAT_PASSCODE 를 넣어 두면 그 비밀번호를 아는 사람만 쓸 수 있다(토큰·사용료 보호).
+- 로그인 없이 별명만으로 사용자를 구분한다. 기록은 사용자별로 이 브라우저에만 저장되고,
+  내보내기/가져오기(.json)로 다른 기기로 옮긴다. 사용자 분리는 보안이 아니다.
 """
 from __future__ import annotations
 
@@ -130,6 +132,10 @@ CHAT_HTML = r"""<!doctype html>
   #panel .top { display:flex; gap:8px; align-items:center; padding:4px 0 8px; font-size:12.5px; color:#8a90a2; }
   #panel .top button { margin-left:auto; }
   header button { border:1px solid #d4d8e3; background:#fff; border-radius:8px; padding:6px 12px; font:inherit; font-size:13px; cursor:pointer; }
+  header .who { font-size:12px; color:#4a5165; background:#f3f4f7; border:1px solid #e4e7ef; border-radius:999px; padding:5px 9px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:170px; }
+  #panel .prof { border-bottom:1px solid #e4e7ef; padding-bottom:8px; margin-bottom:4px; }
+  #panel .prof .it.cur span { font-weight:700; }
+  #panel .note { font-size:12px; color:#8a90a2; padding:2px 0 6px; }
   #log { flex:1; overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:10px; max-width:760px; width:100%; margin:0 auto; }
   .m { max-width:85%; padding:10px 13px; border-radius:14px; word-break:break-word; line-height:1.55; }
   .me { align-self:flex-end; background:#3b5bfd; color:#fff; border-bottom-right-radius:4px; white-space:pre-wrap; }
@@ -158,20 +164,99 @@ CHAT_HTML = r"""<!doctype html>
 </style>
 </head>
 <body>
-<header><b>집핏</b><span class="host">__HOST__</span><span class="btns"><button id="dl" type="button">내려받기</button><button id="hist" type="button">기록</button><button id="new" type="button">새 대화</button></span></header>
+<header><b>집핏</b><span class="host">__HOST__</span><span class="who" id="who"></span><span class="btns"><button id="prof" type="button">사용자</button><button id="dl" type="button">내려받기</button><button id="hist" type="button">기록</button><button id="new" type="button">새 대화</button></span></header>
 <div id="panel" hidden></div>
 <div id="log"></div>
+<input id="imp" type="file" accept=".json,application/json" hidden>
 <form id="f"><div class="row"><textarea id="q" placeholder="메시지 입력 (Enter 보내기)"></textarea><button id="send">보내기</button></div></form>
 <script>
 /*__MD_JS__*/
 const $ = id => document.getElementById(id);
-const HOST = "__HOST__", KEY = "zipfit_chat_log_v1", MAXC = 100;
+const HOST = "__HOST__", LEGACY_KEY = "zipfit_chat_log_v1", PROFILES_KEY = "zipfit_chat_profiles_v1", CURRENT_KEY = "zipfit_chat_current_profile_v1", MAXC = 100;
+let profiles = [], currentProfile = null;
+function newProfileId() { return "p-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8); }
+function keyFor(id) { return LEGACY_KEY + "_" + id; }
+function loadProfiles() { try { const a = JSON.parse(localStorage.getItem(PROFILES_KEY) || "[]"); return Array.isArray(a) ? a.filter(p => p && p.id && p.name) : []; } catch (e) { return []; } }
+function saveProfiles() { try { localStorage.setItem(PROFILES_KEY, JSON.stringify(profiles)); } catch (e) {} }
+function loadAllFor(id) { try { const a = JSON.parse(localStorage.getItem(keyFor(id)) || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+function renderWho() { if (currentProfile) $("who").textContent = "사용자: " + currentProfile.name; }
+function ensureProfiles() {
+  profiles = loadProfiles();
+  if (!profiles.length) {
+    let legacy = [];
+    try { const a = JSON.parse(localStorage.getItem(LEGACY_KEY) || "[]"); if (Array.isArray(a)) legacy = a; } catch (e) {}
+    const name = (prompt("집핏에서 사용할 별명을 입력하세요.\n로그인 없이, 이 브라우저에서만 사람을 구분해요.") || "").trim() || "사용자 1";
+    const p = { id: newProfileId(), name, created: now() };
+    profiles = [p]; saveProfiles();
+    if (legacy.length) { try { localStorage.setItem(keyFor(p.id), JSON.stringify(legacy.slice(0, MAXC))); localStorage.removeItem(LEGACY_KEY); } catch (e) {} }
+    currentProfile = p;
+  } else {
+    const cur = localStorage.getItem(CURRENT_KEY);
+    currentProfile = profiles.find(p => p.id === cur) || profiles[0];
+  }
+  try { localStorage.setItem(CURRENT_KEY, currentProfile.id); } catch (e) {}
+  renderWho();
+}
+function setCurrentProfile(id) {
+  const p = profiles.find(x => x.id === id); if (!p || (currentProfile && p.id === currentProfile.id)) return;
+  currentProfile = p; try { localStorage.setItem(CURRENT_KEY, p.id); } catch (e) {}
+  renderWho(); $("log").innerHTML = ""; newSession();
+  add("sys", `사용자를 '${p.name}'(으)로 바꿨어요. 이 사용자의 대화만 보여요.`);
+  if (!$("panel").hidden) renderPanel();
+}
+function createProfile() {
+  const name = (prompt("새 사용자의 별명을 입력하세요.") || "").trim(); if (!name) return;
+  const p = { id: newProfileId(), name, created: now() };
+  profiles.push(p); saveProfiles(); setCurrentProfile(p.id);
+}
+function renameProfile(id) {
+  const p = profiles.find(x => x.id === id); if (!p) return;
+  const name = (prompt("이 사용자의 새 별명을 입력하세요.", p.name) || "").trim(); if (!name || name === p.name) return;
+  p.name = name; saveProfiles(); renderWho(); if (!$("panel").hidden) renderPanel();
+}
+function deleteProfile(id) {
+  const p = profiles.find(x => x.id === id); if (!p) return;
+  if (!confirm(`'${p.name}' 사용자를 지울까요?\n이 사용자의 대화 기록만 지워져요. 다른 사용자의 기록은 그대로예요.`)) return;
+  try { localStorage.removeItem(keyFor(id)); } catch (e) {}
+  profiles = profiles.filter(x => x.id !== id); saveProfiles();
+  if (!profiles.length) { const d = { id: newProfileId(), name: "사용자 1", created: now() }; profiles = [d]; saveProfiles(); }
+  if (currentProfile && currentProfile.id === id) { currentProfile = profiles[0]; try { localStorage.setItem(CURRENT_KEY, currentProfile.id); } catch (e) {} }
+  renderWho(); $("log").innerHTML = ""; newSession(); add("sys", `'${p.name}' 사용자를 지웠어요.`);
+  if (!$("panel").hidden) renderPanel();
+}
+function exportProfile() {
+  const data = { app: "zipfit-chat", version: 1, profile: { id: currentProfile.id, name: currentProfile.name, created: currentProfile.created }, exportedAt: now(), conversations: loadAll() };
+  download(`zipfit_chat_${currentProfile.id}_${fileStamp(now())}.json`, JSON.stringify(data, null, 2), "application/json");
+}
+function handleImportFile(file) {
+  if (!file) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    try {
+      const d = JSON.parse(rd.result);
+      const incoming = Array.isArray(d) ? d : (d && Array.isArray(d.conversations) ? d.conversations : null);
+      if (!incoming) throw new Error("bad format");
+      const incomingName = (d && d.profile && d.profile.name) || "알 수 없음";
+      if (d && d.profile && d.profile.id && d.profile.id !== currentProfile.id) {
+        if (!confirm(`가져올 파일은 '${incomingName}' 사용자의 기록이에요.\n현재 사용자 '${currentProfile.name}'에게 합칠까요? 다른 사용자의 기록은 건드리지 않아요.`)) return;
+      }
+      const valid = incoming.filter(c => c && typeof c.sid === "string" && Array.isArray(c.turns));
+      const have = new Set(loadAll().map(c => c.sid));
+      const added = valid.filter(c => !have.has(c.sid));
+      const skipped = valid.length - added.length;
+      if (added.length) saveAll([...added, ...loadAll()]);
+      renderPanel();
+      add("sys", `가져오기 완료: ${added.length}개 추가, ${skipped}개는 이미 있어서 건너뛰었어요.`);
+    } catch (e) { add("sys", "가져올 수 없는 파일이에요. 이 페이지에서 내보낸 .json 파일을 골라주세요."); }
+  };
+  rd.readAsText(file);
+}
 let sid = "", pass = "", busy = false, conv = null;
 function now() { return new Date().toISOString(); }
 function hms(iso) { const t = new Date(iso); return [t.getHours(), t.getMinutes(), t.getSeconds()].map(x => String(x).padStart(2, "0")).join(":"); }
 function stamp(iso) { const t = new Date(iso); return t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0") + "-" + String(t.getDate()).padStart(2, "0") + " " + hms(iso); }
-function loadAll() { try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch (e) { return []; } }
-function saveAll(a) { try { localStorage.setItem(KEY, JSON.stringify(a.slice(0, MAXC))); } catch (e) {} }
+function loadAll() { if (!currentProfile) return []; return loadAllFor(currentProfile.id); }
+function saveAll(a) { if (!currentProfile) return; try { localStorage.setItem(keyFor(currentProfile.id), JSON.stringify(a.slice(0, MAXC))); } catch (e) {} }
 function persist() {
   if (!conv || !conv.turns.length) return;
   const a = loadAll().filter(c => c.sid !== conv.sid); a.unshift(conv); saveAll(a);
@@ -216,6 +301,27 @@ function showConv(c) {
 }
 function renderPanel() {
   const a = loadAll(); const p = $("panel"); p.innerHTML = "";
+  const prof = document.createElement("div"); prof.className = "prof";
+  const ph = document.createElement("div"); ph.className = "top"; ph.textContent = `현재 사용자: ${currentProfile.name} · 사용자 ${profiles.length}명`;
+  prof.appendChild(ph);
+  const note = document.createElement("div"); note.className = "note"; note.textContent = "로그인 없이, 이 브라우저에서 별명만으로 구분해요. 다른 사용자의 기록은 보이지 않아요.";
+  prof.appendChild(note);
+  for (const pr of profiles) {
+    const it = document.createElement("div"); it.className = "it" + (pr.id === currentProfile.id ? " cur" : "");
+    const sp = document.createElement("span"); sp.textContent = pr.name;
+    const sm = document.createElement("small"); sm.textContent = `${loadAllFor(pr.id).length}개 대화`;
+    const sw = document.createElement("button"); sw.type = "button"; sw.textContent = pr.id === currentProfile.id ? "사용 중" : "전환";
+    sw.onclick = () => { if (busy) return; setCurrentProfile(pr.id); };
+    const rn = document.createElement("button"); rn.type = "button"; rn.textContent = "이름 바꾸기"; rn.onclick = () => renameProfile(pr.id);
+    const del = document.createElement("button"); del.type = "button"; del.textContent = "삭제"; del.onclick = () => deleteProfile(pr.id);
+    it.append(sp, sm, sw, rn, del); prof.appendChild(it);
+  }
+  const mk = document.createElement("button"); mk.type = "button"; mk.textContent = "새 사용자 만들기"; mk.onclick = () => createProfile();
+  prof.appendChild(mk); p.appendChild(prof);
+  const io = document.createElement("div"); io.className = "top"; io.textContent = "이 사용자의 기록만 내보내기/가져오기 해요.";
+  const ex = document.createElement("button"); ex.type = "button"; ex.textContent = "내보내기(.json)"; ex.onclick = () => exportProfile();
+  const im = document.createElement("button"); im.type = "button"; im.textContent = "가져오기(.json)"; im.onclick = () => $("imp").click();
+  io.append(ex, im); p.appendChild(io);
   const top = document.createElement("div"); top.className = "top";
   top.textContent = a.length ? `저장된 대화 ${a.length}개 (이 브라우저에만 저장, 최대 ${MAXC}개)` : "저장된 대화가 없어요.";
   if (a.length) {
@@ -240,10 +346,12 @@ function renderPanel() {
     it.append(sp, sm, op, dl, rm); p.appendChild(it);
   }
 }
-newSession(); add("sys", "새 대화를 시작했어요. 대화는 이 브라우저에 자동 저장되고, '내려받기'로 파일로 받을 수 있어요.");
+ensureProfiles(); newSession(); add("sys", "새 대화를 시작했어요. 대화는 이 브라우저에 이 사용자별로 자동 저장돼요. 다른 기기로 옮기려면 기록에서 내보내기/가져오기를 쓰세요.");
 $("new").onclick = () => { if (busy) return; $("log").innerHTML = ""; newSession(); add("sys", "새 대화를 시작했어요."); $("q").focus(); };
 $("dl").onclick = () => { if (!conv.turns.length) { add("sys", "아직 저장할 대화가 없어요."); return; } dlConv(conv); };
 $("hist").onclick = () => { const p = $("panel"); p.hidden = !p.hidden; if (!p.hidden) renderPanel(); };
+$("prof").onclick = () => { const p = $("panel"); p.hidden = !p.hidden; if (!p.hidden) renderPanel(); };
+$("imp").addEventListener("change", e => { const f = e.target.files && e.target.files[0]; e.target.value = ""; handleImportFile(f); });
 $("q").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("f").requestSubmit(); } });
 $("f").onsubmit = async e => {
   e.preventDefault();
