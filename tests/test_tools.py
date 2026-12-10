@@ -501,3 +501,12 @@ def test_lab_page_and_turn(monkeypatch):
     monkeypatch.setenv("LAB_PASSCODE", "pw")
     assert client.post("/api/lab/chat", json=payload, headers={"X-Pass": "no"}).status_code == 401
     assert client.post("/api/lab/chat", json={**payload, "system": " "}, headers={"X-Pass": "pw"}).status_code == 400
+
+
+def test_chat_store_clean():
+    from zipfit import chat_store
+    c = chat_store.clean({"sid": "web-1", "author": "건", "started": "2026-12-10T05:00:00Z",
+                          "turns": [{"role": "user", "text": "연세대", "at": "x"}, {"role": "ai", "text": "답", "seconds": "1.23", "at": "y"},
+                                    {"role": "hack", "text": "x"}]})
+    assert c["author"] == "건" and [t["role"] for t in c["turns"]] == ["user", "ai"] and c["turns"][1]["seconds"] == 1.2
+    assert chat_store.clean({"sid": "", "turns": []}) is None
