@@ -14,7 +14,7 @@ import time
 import urllib.error
 import urllib.request
 
-DEFAULT_AGENT_URL = "https://sierra-a89fa-68a711.agent.be-myagent.ai/agent/v1/run"   # 우성 '집핏' 0.5.0 (운영 중)
+DEFAULT_AGENT_URL = "https://sierra-a89fa-fe7cd7.agent.be-myagent.ai/agent/v1/run"   # 우성 '집핏' 새 배포 (2026-12-10 검수 통과)
 
 
 def agent_url() -> str:
