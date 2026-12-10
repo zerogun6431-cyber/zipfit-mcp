@@ -120,11 +120,7 @@ CHAT_HTML = r"""<!doctype html>
          display:flex; flex-direction:column; font-size:15px; }
   header { background:#fff; border-bottom:1px solid #e4e7ef; padding:10px 16px; display:flex; align-items:center; gap:10px; }
   header b { font-size:16px; } header .host { color:#8a90a2; font-size:12px; }
-  header .btns { margin-left:auto; display:flex; gap:6px; align-items:center; }
-  #who { width:90px; border:1px solid #d4d8e3; border-radius:8px; padding:6px 8px; font:inherit; font-size:13px; }
-  #panel .tabs { display:flex; gap:6px; padding:4px 0 6px; }
-  #panel .tabs button.on { background:#3b5bfd; color:#fff; border-color:#3b5bfd; }
-  #panel .it b { font-weight:600; color:#3b5bfd; flex:none; }
+  header .btns { margin-left:auto; display:flex; gap:6px; }
   #panel { background:#fff; border-bottom:1px solid #e4e7ef; max-height:45vh; overflow-y:auto; padding:8px 16px; }
   #panel .it { display:flex; gap:8px; align-items:center; padding:7px 0; border-bottom:1px solid #f0f1f5; font-size:13px; }
   #panel .it span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -162,7 +158,7 @@ CHAT_HTML = r"""<!doctype html>
 </style>
 </head>
 <body>
-<header><b>집핏</b><span class="host">__HOST__</span><span class="btns"><input id="who" placeholder="내 이름" maxlength="20"><button id="dl" type="button">내려받기</button><button id="hist" type="button">기록</button><button id="new" type="button">새 대화</button></span></header>
+<header><b>집핏</b><span class="host">__HOST__</span><span class="btns"><button id="dl" type="button">내려받기</button><button id="hist" type="button">기록</button><button id="new" type="button">새 대화</button></span></header>
 <div id="panel" hidden></div>
 <div id="log"></div>
 <form id="f"><div class="row"><textarea id="q" placeholder="메시지 입력 (Enter 보내기)"></textarea><button id="send">보내기</button></div></form>
@@ -170,17 +166,7 @@ CHAT_HTML = r"""<!doctype html>
 /*__MD_JS__*/
 const $ = id => document.getElementById(id);
 const HOST = "__HOST__", KEY = "zipfit_chat_log_v1", MAXC = 100;
-let sid = "", pass = "", busy = false, conv = null, viewOnly = false, tab = "mine", shared = null;
-const WHO = "zipfit_chat_who";
-try { $("who").value = localStorage.getItem(WHO) || ""; } catch (e) {}
-$("who").addEventListener("change", () => { try { localStorage.setItem(WHO, $("who").value.trim()); } catch (e) {} });
-function me() { return $("who").value.trim(); }
-async function api(url, opt) {
-  opt = opt || {}; const h = Object.assign({ "Content-Type": "application/json" }, opt.headers || {});
-  let r = await fetch(url, Object.assign({}, opt, { headers: Object.assign({}, h, { "X-Pass": pass }) }));
-  if (r.status === 401) { pass = prompt("비밀번호를 입력하세요") || ""; r = await fetch(url, Object.assign({}, opt, { headers: Object.assign({}, h, { "X-Pass": pass }) })); }
-  return r.json();
-}
+let sid = "", pass = "", busy = false, conv = null;
 function now() { return new Date().toISOString(); }
 function hms(iso) { const t = new Date(iso); return [t.getHours(), t.getMinutes(), t.getSeconds()].map(x => String(x).padStart(2, "0")).join(":"); }
 function stamp(iso) { const t = new Date(iso); return t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0") + "-" + String(t.getDate()).padStart(2, "0") + " " + hms(iso); }
@@ -188,14 +174,12 @@ function loadAll() { try { return JSON.parse(localStorage.getItem(KEY) || "[]");
 function saveAll(a) { try { localStorage.setItem(KEY, JSON.stringify(a.slice(0, MAXC))); } catch (e) {} }
 function persist() {
   if (!conv || !conv.turns.length) return;
-  conv.author = me() || "이름 없음";
   const a = loadAll().filter(c => c.sid !== conv.sid); a.unshift(conv); saveAll(a);
-  if (shared !== false) api("/api/chats", { method: "POST", body: JSON.stringify({ conv }) }).then(d => { shared = d.shared !== false; }).catch(() => {});
-  if (!$("panel").hidden && tab === "mine") renderPanel();
+  if (!$("panel").hidden) renderPanel();
 }
 function newSession() {
   sid = "web-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
-  conv = { sid, host: HOST, started: now(), turns: [] }; viewOnly = false;
+  conv = { sid, host: HOST, started: now(), turns: [] };
 }
 function add(cls, text) { const d = document.createElement("div"); d.className = cls; d.textContent = text; $("log").appendChild(d); $("log").scrollTop = $("log").scrollHeight; return d; }
 function addAnswer(text, seconds, at) {
@@ -222,68 +206,41 @@ function download(name, body, type) {
   setTimeout(() => URL.revokeObjectURL(u), 1000);
 }
 function dlConv(c) { download(`zipfit_chat_${fileStamp(c.started)}.txt`, "﻿" + toText(c), "text/plain;charset=utf-8"); }
-function showConv(c, ro) {
-  $("log").innerHTML = "";
-  add("sys", ro ? `${c.author || "이름 없음"}님의 대화 · ${stamp(c.started)} · 보기 전용이에요. 보내면 새 대화로 시작해요.`
-                : `저장된 대화 · ${stamp(c.started)} · 이어서 보내면 같은 세션으로 이어져요.`);
+function showConv(c) {
+  $("log").innerHTML = ""; add("sys", `저장된 대화 · ${stamp(c.started)} · 이어서 보내면 같은 세션으로 이어져요.`);
   for (const t of c.turns) {
     if (t.role === "user") add("m me", t.text);
     else if (t.role === "ai") addAnswer(t.text, t.seconds, t.at);
     else add("err", t.text);
   }
 }
-function tabs(p) {
-  const t = document.createElement("div"); t.className = "tabs";
-  for (const [k, label] of [["mine", "내 기록"], ["team", "팀 기록"]]) {
-    const b = document.createElement("button"); b.type = "button"; b.textContent = label; if (tab === k) b.className = "on";
-    b.onclick = () => { tab = k; renderPanel(); }; t.appendChild(b);
+function renderPanel() {
+  const a = loadAll(); const p = $("panel"); p.innerHTML = "";
+  const top = document.createElement("div"); top.className = "top";
+  top.textContent = a.length ? `저장된 대화 ${a.length}개 (이 브라우저에만 저장, 최대 ${MAXC}개)` : "저장된 대화가 없어요.";
+  if (a.length) {
+    const all = document.createElement("button"); all.type = "button"; all.textContent = "모두 받기(.txt)";
+    all.onclick = () => download(`zipfit_chat_all_${fileStamp(now())}.txt`, "﻿" + a.map(toText).join("\n\n==========\n\n"), "text/plain;charset=utf-8");
+    const js = document.createElement("button"); js.type = "button"; js.textContent = "모두 받기(.json)";
+    js.onclick = () => download(`zipfit_chat_all_${fileStamp(now())}.json`, JSON.stringify(a, null, 2), "application/json");
+    top.append(all, js);
   }
-  p.appendChild(t);
-}
-function row(p, c, cur, onOpen, onDl, onRm, author) {
-  const it = document.createElement("div"); it.className = "it" + (cur ? " cur" : "");
-  if (author !== undefined) { const w = document.createElement("b"); w.textContent = author || "이름 없음"; it.appendChild(w); }
-  const sp = document.createElement("span"); sp.textContent = (c.first || "").replace(/\s+/g, " ");
-  const sm = document.createElement("small"); sm.textContent = `${stamp(c.started)} · ${c.n}턴`;
-  const op = document.createElement("button"); op.type = "button"; op.textContent = "열기"; op.onclick = onOpen;
-  const dl = document.createElement("button"); dl.type = "button"; dl.textContent = "받기"; dl.onclick = onDl;
-  it.append(sp, sm, op, dl);
-  if (onRm) { const rm = document.createElement("button"); rm.type = "button"; rm.textContent = "삭제"; rm.onclick = onRm; it.appendChild(rm); }
-  p.appendChild(it);
-}
-function summary(c) { return { first: (c.turns.find(t => t.role === "user") || {}).text || "", n: c.turns.filter(t => t.role === "user").length, started: c.started }; }
-async function renderPanel() {
-  const p = $("panel"); p.innerHTML = ""; tabs(p);
-  const top = document.createElement("div"); top.className = "top"; p.appendChild(top);
-  if (tab === "mine") {
-    const a = loadAll();
-    top.textContent = a.length ? `내 대화 ${a.length}개 (이 브라우저에 저장, 최대 ${MAXC}개)` : "저장된 대화가 없어요.";
-    if (a.length) {
-      const all = document.createElement("button"); all.type = "button"; all.textContent = "모두 받기(.txt)";
-      all.onclick = () => download(`zipfit_chat_all_${fileStamp(now())}.txt`, "﻿" + a.map(toText).join("\n\n==========\n\n"), "text/plain;charset=utf-8");
-      const js = document.createElement("button"); js.type = "button"; js.textContent = "모두 받기(.json)";
-      js.onclick = () => download(`zipfit_chat_all_${fileStamp(now())}.json`, JSON.stringify(a, null, 2), "application/json");
-      top.append(all, js);
-    }
-    for (const c of a) row(p, Object.assign(summary(c)), conv && c.sid === conv.sid,
-      () => { if (busy) return; conv = c; sid = c.sid; viewOnly = false; showConv(c); p.hidden = true; },
-      () => dlConv(c),
-      () => { if (!confirm("이 대화를 지울까요? (팀 기록에서도 지워져요)")) return; saveAll(loadAll().filter(x => x.sid !== c.sid)); api("/api/chats", { method: "POST", body: JSON.stringify({ delete: c.sid }) }).catch(() => {}); renderPanel(); });
-    return;
+  p.appendChild(top);
+  for (const c of a) {
+    const it = document.createElement("div"); it.className = "it" + (conv && c.sid === conv.sid ? " cur" : "");
+    const first = (c.turns.find(t => t.role === "user") || {}).text || "";
+    const n = c.turns.filter(t => t.role === "user").length;
+    const sp = document.createElement("span"); sp.textContent = first.replace(/\s+/g, " ");
+    const sm = document.createElement("small"); sm.textContent = `${stamp(c.started)} · ${n}턴`;
+    const op = document.createElement("button"); op.type = "button"; op.textContent = "열기";
+    op.onclick = () => { if (busy) return; conv = c; sid = c.sid; showConv(c); p.hidden = true; };
+    const dl = document.createElement("button"); dl.type = "button"; dl.textContent = "받기"; dl.onclick = () => dlConv(c);
+    const rm = document.createElement("button"); rm.type = "button"; rm.textContent = "삭제";
+    rm.onclick = () => { if (!confirm("이 대화를 지울까요?")) return; saveAll(loadAll().filter(x => x.sid !== c.sid)); renderPanel(); };
+    it.append(sp, sm, op, dl, rm); p.appendChild(it);
   }
-  top.textContent = "팀 기록을 불러오는 중…";
-  let d; try { d = await api("/api/chats"); } catch (e) { d = { ok: false, error: "서버에 연결하지 못했어요." }; }
-  if (tab !== "team" || p.hidden) return;
-  if (!d.ok) { top.textContent = d.shared === false ? "공유 저장소가 아직 연결되지 않았어요. (Vercel에 Upstash Redis 연결 필요)" : (d.error || "불러오지 못했어요."); return; }
-  top.textContent = d.items.length ? `팀 대화 ${d.items.length}개` : "팀 기록이 아직 없어요.";
-  const full = async it => { const r = await api("/api/chats?sid=" + encodeURIComponent(it.sid)); return r.conv; };
-  for (const it of d.items) row(p, it, conv && it.sid === conv.sid,
-    async () => { if (busy) return; const c = await full(it); if (!c) return; if (c.sid === sid) { showConv(c); } else { showConv(c, true); viewOnly = true; } p.hidden = true; },
-    async () => { const c = await full(it); if (c) dlConv(c); },
-    me() && it.author === me() ? async () => { if (!confirm("이 대화를 팀 기록에서 지울까요?")) return; await api("/api/chats", { method: "POST", body: JSON.stringify({ delete: it.sid }) }); renderPanel(); } : null,
-    it.author);
 }
-newSession(); add("sys", "새 대화를 시작했어요. 대화는 자동 저장되고 '기록'의 팀 기록에서 팀원 대화도 볼 수 있어요. 오른쪽 위에 이름을 적어 두세요.");
+newSession(); add("sys", "새 대화를 시작했어요. 대화는 이 브라우저에 자동 저장되고, '내려받기'로 파일로 받을 수 있어요.");
 $("new").onclick = () => { if (busy) return; $("log").innerHTML = ""; newSession(); add("sys", "새 대화를 시작했어요."); $("q").focus(); };
 $("dl").onclick = () => { if (!conv.turns.length) { add("sys", "아직 저장할 대화가 없어요."); return; } dlConv(conv); };
 $("hist").onclick = () => { const p = $("panel"); p.hidden = !p.hidden; if (!p.hidden) renderPanel(); };
@@ -291,13 +248,17 @@ $("q").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey &
 $("f").onsubmit = async e => {
   e.preventDefault();
   const msg = $("q").value.trim(); if (!msg || busy) return;
-  if (viewOnly) { $("log").innerHTML = ""; newSession(); add("sys", "새 대화를 시작했어요."); }
   busy = true; $("send").disabled = true; $("q").value = "";
   add("m me", msg); conv.turns.push({ role: "user", text: msg, at: now() }); persist();
   const wait = add("sys", "답을 기다리는 중…"); const t0 = Date.now();
   const tick = setInterval(() => wait.textContent = `답을 기다리는 중… ${Math.round((Date.now() - t0) / 1000)}초`, 1000);
   try {
-    const d = await api("/api/chat", { method: "POST", body: JSON.stringify({ message: msg, session_id: sid }) });
+    let r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json", "X-Pass": pass }, body: JSON.stringify({ message: msg, session_id: sid }) });
+    if (r.status === 401) {
+      pass = prompt("비밀번호를 입력하세요") || "";
+      r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json", "X-Pass": pass }, body: JSON.stringify({ message: msg, session_id: sid }) });
+    }
+    const d = await r.json();
     wait.remove();
     const at = now();
     if (d.ok) { addAnswer(d.text, d.seconds, at); conv.turns.push({ role: "ai", text: d.text, seconds: d.seconds, at }); }
