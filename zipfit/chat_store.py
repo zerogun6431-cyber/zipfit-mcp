@@ -38,6 +38,26 @@ def _cmd(*args):
     return d.get("result")
 
 
+def _clean_tools(raw) -> list:
+    """AI 턴에 붙은 도구 호출 기록만 정해진 모양으로 남긴다(최대 10개)."""
+    out = []
+    for tc in list(raw or [])[:10]:
+        if not isinstance(tc, dict):
+            continue
+        name = str(tc.get("name", ""))[:80]
+        if not name:
+            continue
+        try:
+            inp = tc.get("input")
+            inp = inp if isinstance(inp, str) else json.dumps(inp or {}, ensure_ascii=False)
+        except (TypeError, ValueError):
+            inp = ""
+        out.append({"name": name, "input": str(inp)[:2000],
+                    "output": str(tc.get("output", ""))[:2000],
+                    "error": (str(tc.get("error", ""))[:200] if tc.get("error") else None)})
+    return out
+
+
 def clean(conv: dict) -> dict | None:
     """브라우저가 보낸 대화를 정해진 모양으로만 남긴다."""
     try:
@@ -55,6 +75,9 @@ def clean(conv: dict) -> dict | None:
                     item["seconds"] = round(float(t.get("seconds", 0)), 1)
                 except (TypeError, ValueError):
                     item["seconds"] = 0
+                tools = _clean_tools(t.get("tools"))
+                if tools:
+                    item["tools"] = tools
             turns.append(item)
         if not turns:
             return None
