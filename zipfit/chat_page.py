@@ -118,28 +118,36 @@ CHAT_HTML = r"""<!doctype html>
 <style>
   * { box-sizing:border-box; }
   html, body { height:100%; margin:0; }
-  body { font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Pretendard","Noto Sans KR",sans-serif; background:#f6f7fb; color:#1b1f2a;
-         display:flex; flex-direction:column; font-size:15px; }
-  header { background:#fff; border-bottom:1px solid #e4e7ef; padding:10px 16px; display:flex; align-items:center; gap:10px; }
-  header b { font-size:16px; } header .host { color:#8a90a2; font-size:12px; }
-  header .btns { margin-left:auto; display:flex; gap:6px; }
-  #panel { background:#fff; border-bottom:1px solid #e4e7ef; max-height:45vh; overflow-y:auto; padding:8px 16px; }
-  #panel .it { display:flex; gap:8px; align-items:center; padding:7px 0; border-bottom:1px solid #f0f1f5; font-size:13px; }
+  body { font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Pretendard","Noto Sans KR",sans-serif; background:#f7f8fa; color:#171a21;
+         display:flex; flex-direction:column; font-size:15px; line-height:1.55; }
+  header { background:#fff; border-bottom:1px solid #e8eaef; padding:12px 20px; display:flex; align-items:center; gap:12px; }
+  header .brand { display:flex; align-items:baseline; gap:8px; min-width:0; }
+  header b { font-size:17px; letter-spacing:-.01em; white-space:nowrap; }
+  header .host { color:#9aa0b0; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  header .btns { margin-left:auto; display:flex; gap:2px; }
+  header button { border:1px solid transparent; background:transparent; color:#4a5165; border-radius:999px; padding:7px 12px; font:inherit; font-size:13px; cursor:pointer; white-space:nowrap; }
+  header button:hover { background:#f0f2f6; }
+  header button#new { background:#3b5bfd; color:#fff; font-weight:700; margin-left:4px; }
+  header button#new:hover { background:#2f4fe0; }
+  header .who { font-size:12.5px; font-weight:600; color:#3f4657; background:#eef1f6; border-radius:999px; padding:6px 11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:180px; }
+  #panel { background:#fff; border-bottom:1px solid #e8eaef; max-height:50vh; overflow-y:auto; padding:12px 20px 14px; }
+  #panel .it { display:flex; gap:10px; align-items:center; padding:9px 10px; border-radius:10px; font-size:13.5px; }
+  #panel .it:hover { background:#f7f8fa; }
   #panel .it span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  #panel .it small { color:#8a90a2; }
+  #panel .it small { color:#9aa0b0; white-space:nowrap; }
+  #panel .it.cur { background:#eef3ff; }
   #panel .it.cur span { font-weight:700; }
-  #panel button { border:1px solid #d4d8e3; background:#fff; border-radius:6px; padding:3px 8px; font:inherit; font-size:12px; cursor:pointer; }
-  #panel .top { display:flex; gap:8px; align-items:center; padding:4px 0 8px; font-size:12.5px; color:#8a90a2; }
-  #panel .top button { margin-left:auto; }
-  header button { border:1px solid #d4d8e3; background:#fff; border-radius:8px; padding:6px 12px; font:inherit; font-size:13px; cursor:pointer; }
-  header .who { font-size:12px; color:#4a5165; background:#f3f4f7; border:1px solid #e4e7ef; border-radius:999px; padding:5px 9px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:170px; }
-  #panel .prof { border-bottom:1px solid #e4e7ef; padding-bottom:8px; margin-bottom:4px; }
+  #panel button { border:1px solid #e2e5ec; background:#fff; color:#4a5165; border-radius:999px; padding:4px 10px; font:inherit; font-size:12px; cursor:pointer; white-space:nowrap; }
+  #panel button:hover { border-color:#c9cedb; }
+  #panel .top { display:flex; gap:8px; align-items:center; padding:6px 2px 10px; font-size:12.5px; font-weight:600; color:#6b7280; }
+  #panel .top button { margin-left:auto; font-weight:400; }
+  #panel .prof { border-bottom:1px solid #eef0f4; padding-bottom:10px; margin-bottom:8px; }
   #panel .prof .it.cur span { font-weight:700; }
-  #panel .note { font-size:12px; color:#8a90a2; padding:2px 0 6px; }
-  #log { flex:1; overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:10px; max-width:760px; width:100%; margin:0 auto; }
-  .m { max-width:85%; padding:10px 13px; border-radius:14px; word-break:break-word; line-height:1.55; }
-  .me { align-self:flex-end; background:#3b5bfd; color:#fff; border-bottom-right-radius:4px; white-space:pre-wrap; }
-  .ai { align-self:flex-start; background:#fff; border:1px solid #e4e7ef; border-bottom-left-radius:4px; display:flex; flex-direction:column; gap:6px; }
+  #panel .note { font-size:12px; color:#9aa0b0; padding:2px 2px 8px; }
+  #log { flex:1; overflow-y:auto; padding:24px 20px 16px; display:flex; flex-direction:column; gap:12px; max-width:760px; width:100%; margin:0 auto; }
+  .m { max-width:82%; padding:12px 15px; border-radius:16px; word-break:break-word; line-height:1.6; }
+  .me { align-self:flex-end; background:#3b5bfd; color:#fff; border-bottom-right-radius:5px; white-space:pre-wrap; }
+  .ai { align-self:flex-start; background:#fff; border:1px solid #e8eaef; border-bottom-left-radius:5px; box-shadow:0 1px 2px rgba(16,24,40,.04); display:flex; flex-direction:column; gap:6px; }
   .ai > * { margin:0; }
   .ai p, .ai li { white-space:pre-wrap; overflow-wrap:anywhere; }
   .ai a { color:#1a6dff; text-decoration:underline; text-underline-offset:2px; }
@@ -152,19 +160,31 @@ CHAT_HTML = r"""<!doctype html>
   .ai blockquote { border-left:3px solid #d4d8e3; padding-left:10px; color:#4a5165; }
   .ai h1, .ai h2, .ai h3, .ai h4, .ai h5, .ai h6 { font-size:15px; font-weight:700; }
   .ai hr { border:0; border-top:1px solid #e4e7ef; width:100%; }
-  .meta { align-self:flex-start; font-size:11.5px; color:#8a90a2; margin-top:-6px; display:flex; gap:8px; align-items:center; }
-  .meta button { border:0; background:none; color:#8a90a2; font:inherit; cursor:pointer; padding:0; text-decoration:underline; }
+  .meta { align-self:flex-start; font-size:11.5px; color:#9aa0b0; margin-top:-8px; display:flex; gap:8px; align-items:center; }
+  .meta button { border:0; background:none; color:#9aa0b0; font:inherit; cursor:pointer; padding:0; text-decoration:underline; }
   .err { align-self:center; color:#c92a2a; font-size:13px; }
-  .sys { align-self:center; color:#8a90a2; font-size:12.5px; }
-  form { background:#fff; border-top:1px solid #e4e7ef; padding:10px; }
+  .sys { align-self:center; color:#6b7280; font-size:12.5px; background:#eef1f6; border-radius:999px; padding:4px 12px; }
+  form { background:#fff; border-top:1px solid #e8eaef; padding:12px 16px 14px; }
   .row { display:flex; gap:8px; max-width:760px; margin:0 auto; }
-  textarea { flex:1; resize:none; height:46px; max-height:160px; border:1px solid #d4d8e3; border-radius:10px; padding:11px 12px; font:inherit; }
-  form button { border:0; background:#3b5bfd; color:#fff; border-radius:10px; padding:0 18px; font:inherit; font-weight:700; cursor:pointer; }
+  textarea { flex:1; resize:none; height:48px; max-height:160px; border:1px solid #dfe3ea; border-radius:14px; padding:12px 14px; font:inherit; background:#fbfbfc; }
+  textarea:focus { outline:none; border-color:#3b5bfd; background:#fff; box-shadow:0 0 0 3px rgba(59,91,253,.12); }
+  form button { border:0; background:#3b5bfd; color:#fff; border-radius:14px; padding:0 20px; font:inherit; font-weight:700; cursor:pointer; }
+  form button:hover { background:#2f4fe0; }
   form button:disabled { opacity:.5; cursor:default; }
+  @media (max-width:640px) {
+    header { padding:10px 12px; gap:8px; }
+    header .host { display:none; }
+    header .who { max-width:110px; }
+    header button { padding:7px 9px; }
+    #panel { padding:10px 12px 12px; }
+    #log { padding:16px 12px; }
+    .m { max-width:88%; }
+  }
 </style>
+
 </head>
 <body>
-<header><b>집핏</b><span class="host">__HOST__</span><span class="who" id="who"></span><span class="btns"><button id="prof" type="button">사용자</button><button id="dl" type="button">내려받기</button><button id="hist" type="button">기록</button><button id="new" type="button">새 대화</button></span></header>
+<header><div class="brand"><b>집핏</b><span class="host" title="운영 엔드포인트">__HOST__</span></div><span class="who" id="who"></span><span class="btns"><button id="prof" type="button">사용자</button><button id="dl" type="button">내려받기</button><button id="hist" type="button">기록</button><button id="new" type="button">새 대화</button></span></header>
 <div id="panel" hidden></div>
 <div id="log"></div>
 <input id="imp" type="file" accept=".json,application/json" hidden>
