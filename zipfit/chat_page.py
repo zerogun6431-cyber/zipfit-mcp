@@ -120,7 +120,16 @@ CHAT_HTML = r"""<!doctype html>
          display:flex; flex-direction:column; font-size:15px; }
   header { background:#fff; border-bottom:1px solid #e4e7ef; padding:10px 16px; display:flex; align-items:center; gap:10px; }
   header b { font-size:16px; } header .host { color:#8a90a2; font-size:12px; }
-  header button { margin-left:auto; border:1px solid #d4d8e3; background:#fff; border-radius:8px; padding:6px 12px; font:inherit; font-size:13px; cursor:pointer; }
+  header .btns { margin-left:auto; display:flex; gap:6px; }
+  #panel { background:#fff; border-bottom:1px solid #e4e7ef; max-height:45vh; overflow-y:auto; padding:8px 16px; }
+  #panel .it { display:flex; gap:8px; align-items:center; padding:7px 0; border-bottom:1px solid #f0f1f5; font-size:13px; }
+  #panel .it span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #panel .it small { color:#8a90a2; }
+  #panel .it.cur span { font-weight:700; }
+  #panel button { border:1px solid #d4d8e3; background:#fff; border-radius:6px; padding:3px 8px; font:inherit; font-size:12px; cursor:pointer; }
+  #panel .top { display:flex; gap:8px; align-items:center; padding:4px 0 8px; font-size:12.5px; color:#8a90a2; }
+  #panel .top button { margin-left:auto; }
+  header button { border:1px solid #d4d8e3; background:#fff; border-radius:8px; padding:6px 12px; font:inherit; font-size:13px; cursor:pointer; }
   #log { flex:1; overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:10px; max-width:760px; width:100%; margin:0 auto; }
   .m { max-width:85%; padding:10px 13px; border-radius:14px; word-break:break-word; line-height:1.55; }
   .me { align-self:flex-end; background:#3b5bfd; color:#fff; border-bottom-right-radius:4px; white-space:pre-wrap; }
@@ -149,32 +158,98 @@ CHAT_HTML = r"""<!doctype html>
 </style>
 </head>
 <body>
-<header><b>집핏</b><span class="host">__HOST__</span><button id="new" type="button">새 대화</button></header>
+<header><b>집핏</b><span class="host">__HOST__</span><span class="btns"><button id="dl" type="button">내려받기</button><button id="hist" type="button">기록</button><button id="new" type="button">새 대화</button></span></header>
+<div id="panel" hidden></div>
 <div id="log"></div>
 <form id="f"><div class="row"><textarea id="q" placeholder="메시지 입력 (Enter 보내기)"></textarea><button id="send">보내기</button></div></form>
 <script>
 /*__MD_JS__*/
 const $ = id => document.getElementById(id);
-let sid = "", pass = "", busy = false;
-function newSession() { sid = "web-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8); }
+const HOST = "__HOST__", KEY = "zipfit_chat_log_v1", MAXC = 100;
+let sid = "", pass = "", busy = false, conv = null;
+function now() { return new Date().toISOString(); }
+function hms(iso) { const t = new Date(iso); return [t.getHours(), t.getMinutes(), t.getSeconds()].map(x => String(x).padStart(2, "0")).join(":"); }
+function stamp(iso) { const t = new Date(iso); return t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0") + "-" + String(t.getDate()).padStart(2, "0") + " " + hms(iso); }
+function loadAll() { try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch (e) { return []; } }
+function saveAll(a) { try { localStorage.setItem(KEY, JSON.stringify(a.slice(0, MAXC))); } catch (e) {} }
+function persist() {
+  if (!conv || !conv.turns.length) return;
+  const a = loadAll().filter(c => c.sid !== conv.sid); a.unshift(conv); saveAll(a);
+  if (!$("panel").hidden) renderPanel();
+}
+function newSession() {
+  sid = "web-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+  conv = { sid, host: HOST, started: now(), turns: [] };
+}
 function add(cls, text) { const d = document.createElement("div"); d.className = cls; d.textContent = text; $("log").appendChild(d); $("log").scrollTop = $("log").scrollHeight; return d; }
-function addAnswer(text, seconds) {
+function addAnswer(text, seconds, at) {
   const d = document.createElement("div"); d.className = "m ai"; d.innerHTML = md(text); $("log").appendChild(d);
   const m = document.createElement("div"); m.className = "meta";
-  const t = new Date(); const hh = [t.getHours(), t.getMinutes(), t.getSeconds()].map(x => String(x).padStart(2, "0")).join(":");
-  m.textContent = `${hh} · ${seconds}초 소요`;
+  m.textContent = `${hms(at || now())} · ${seconds}초 소요`;
   const c = document.createElement("button"); c.type = "button"; c.textContent = "복사";
   c.onclick = async () => { try { await navigator.clipboard.writeText(text); c.textContent = "복사됨"; setTimeout(() => c.textContent = "복사", 1200); } catch (e) {} };
   m.appendChild(c); $("log").appendChild(m); $("log").scrollTop = $("log").scrollHeight;
 }
-newSession(); add("sys", "새 대화를 시작했어요. 답은 빌더 Playground와 같은 방식으로 보여요.");
+function toText(c) {
+  const L = ["집핏 엔드포인트 대화 기록", "엔드포인트: " + c.host, "세션: " + c.sid, "시작: " + stamp(c.started), "턴 수: " + c.turns.filter(t => t.role === "user").length, ""];
+  for (const t of c.turns) {
+    if (t.role === "user") L.push(`[${hms(t.at)}] 사용자:`, t.text, "");
+    else if (t.role === "ai") L.push(`[${hms(t.at)}] 집핏 (${t.seconds}초):`, t.text, "");
+    else L.push(`[${hms(t.at)}] 오류: ${t.text}`, "");
+  }
+  return L.join("\n");
+}
+function fileStamp(iso) { return stamp(iso).replace(/[-: ]/g, "").replace(/^(\d{8})(\d{4}).*/, "$1_$2"); }
+function download(name, body, type) {
+  const b = new Blob([body], { type }); const u = URL.createObjectURL(b);
+  const a = document.createElement("a"); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 1000);
+}
+function dlConv(c) { download(`zipfit_chat_${fileStamp(c.started)}.txt`, "﻿" + toText(c), "text/plain;charset=utf-8"); }
+function showConv(c) {
+  $("log").innerHTML = ""; add("sys", `저장된 대화 · ${stamp(c.started)} · 이어서 보내면 같은 세션으로 이어져요.`);
+  for (const t of c.turns) {
+    if (t.role === "user") add("m me", t.text);
+    else if (t.role === "ai") addAnswer(t.text, t.seconds, t.at);
+    else add("err", t.text);
+  }
+}
+function renderPanel() {
+  const a = loadAll(); const p = $("panel"); p.innerHTML = "";
+  const top = document.createElement("div"); top.className = "top";
+  top.textContent = a.length ? `저장된 대화 ${a.length}개 (이 브라우저에만 저장, 최대 ${MAXC}개)` : "저장된 대화가 없어요.";
+  if (a.length) {
+    const all = document.createElement("button"); all.type = "button"; all.textContent = "모두 받기(.txt)";
+    all.onclick = () => download(`zipfit_chat_all_${fileStamp(now())}.txt`, "﻿" + a.map(toText).join("\n\n==========\n\n"), "text/plain;charset=utf-8");
+    const js = document.createElement("button"); js.type = "button"; js.textContent = "모두 받기(.json)";
+    js.onclick = () => download(`zipfit_chat_all_${fileStamp(now())}.json`, JSON.stringify(a, null, 2), "application/json");
+    top.append(all, js);
+  }
+  p.appendChild(top);
+  for (const c of a) {
+    const it = document.createElement("div"); it.className = "it" + (conv && c.sid === conv.sid ? " cur" : "");
+    const first = (c.turns.find(t => t.role === "user") || {}).text || "";
+    const n = c.turns.filter(t => t.role === "user").length;
+    const sp = document.createElement("span"); sp.textContent = first.replace(/\s+/g, " ");
+    const sm = document.createElement("small"); sm.textContent = `${stamp(c.started)} · ${n}턴`;
+    const op = document.createElement("button"); op.type = "button"; op.textContent = "열기";
+    op.onclick = () => { if (busy) return; conv = c; sid = c.sid; showConv(c); p.hidden = true; };
+    const dl = document.createElement("button"); dl.type = "button"; dl.textContent = "받기"; dl.onclick = () => dlConv(c);
+    const rm = document.createElement("button"); rm.type = "button"; rm.textContent = "삭제";
+    rm.onclick = () => { if (!confirm("이 대화를 지울까요?")) return; saveAll(loadAll().filter(x => x.sid !== c.sid)); renderPanel(); };
+    it.append(sp, sm, op, dl, rm); p.appendChild(it);
+  }
+}
+newSession(); add("sys", "새 대화를 시작했어요. 대화는 이 브라우저에 자동 저장되고, '내려받기'로 파일로 받을 수 있어요.");
 $("new").onclick = () => { if (busy) return; $("log").innerHTML = ""; newSession(); add("sys", "새 대화를 시작했어요."); $("q").focus(); };
+$("dl").onclick = () => { if (!conv.turns.length) { add("sys", "아직 저장할 대화가 없어요."); return; } dlConv(conv); };
+$("hist").onclick = () => { const p = $("panel"); p.hidden = !p.hidden; if (!p.hidden) renderPanel(); };
 $("q").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("f").requestSubmit(); } });
 $("f").onsubmit = async e => {
   e.preventDefault();
   const msg = $("q").value.trim(); if (!msg || busy) return;
   busy = true; $("send").disabled = true; $("q").value = "";
-  add("m me", msg);
+  add("m me", msg); conv.turns.push({ role: "user", text: msg, at: now() }); persist();
   const wait = add("sys", "답을 기다리는 중…"); const t0 = Date.now();
   const tick = setInterval(() => wait.textContent = `답을 기다리는 중… ${Math.round((Date.now() - t0) / 1000)}초`, 1000);
   try {
@@ -185,9 +260,11 @@ $("f").onsubmit = async e => {
     }
     const d = await r.json();
     wait.remove();
-    if (d.ok) addAnswer(d.text, d.seconds);
-    else add("err", d.error || "실패했어요.");
-  } catch (err) { wait.remove(); add("err", "서버에 연결하지 못했어요."); }
+    const at = now();
+    if (d.ok) { addAnswer(d.text, d.seconds, at); conv.turns.push({ role: "ai", text: d.text, seconds: d.seconds, at }); }
+    else { add("err", d.error || "실패했어요."); conv.turns.push({ role: "err", text: d.error || "실패했어요.", at }); }
+  } catch (err) { wait.remove(); add("err", "서버에 연결하지 못했어요."); conv.turns.push({ role: "err", text: "서버에 연결하지 못했어요.", at: now() }); }
+  persist();
   clearInterval(tick); busy = false; $("send").disabled = false; $("q").focus();
 };
 </script>

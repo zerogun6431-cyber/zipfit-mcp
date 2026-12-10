@@ -413,7 +413,7 @@ def test_chat_page_and_relay(monkeypatch):
     from zipfit import chat_page
     client = TestClient(importlib.reload(srv).build_app())
     html = client.get("/chat").text
-    assert "새 대화" in html and "sierra-a89fa-fe7cd7.agent.be-myagent.ai" in html and "pk_" not in html
+    assert "새 대화" in html and "내려받기" in html and "zipfit_chat_log_v1" in html and "sierra-a89fa-fe7cd7.agent.be-myagent.ai" in html and "pk_" not in html
     assert "function md(" in html and "/*__MD_JS__*/" not in html and 'target="_blank"' in html   # Playground처럼 굵게·링크로 보여 줌
     assert client.post("/api/chat", json={"message": "hi", "session_id": "s"}).status_code == 401
     r = client.post("/api/chat", json={"message": "hi", "session_id": "s"}, headers={"X-Pass": "pw"}).json()
