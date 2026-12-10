@@ -413,7 +413,7 @@ def test_chat_page_and_relay(monkeypatch):
     from zipfit import chat_page
     client = TestClient(importlib.reload(srv).build_app())
     html = client.get("/chat").text
-    assert "새 대화" in html and "내려받기" in html and "zipfit_chat_log_v1" in html and "sierra-a89fa-fe7cd7.agent.be-myagent.ai" in html and "pk_" not in html
+    assert "새 대화" in html and "내려받기" in html and "팀 기록" in html and "zipfit_chat_log_v1" in html and "sierra-a89fa-fe7cd7.agent.be-myagent.ai" in html and "pk_" not in html
     assert "function md(" in html and "/*__MD_JS__*/" not in html and 'target="_blank"' in html   # Playground처럼 굵게·링크로 보여 줌
     assert client.post("/api/chat", json={"message": "hi", "session_id": "s"}).status_code == 401
     r = client.post("/api/chat", json={"message": "hi", "session_id": "s"}, headers={"X-Pass": "pw"}).json()
@@ -501,3 +501,25 @@ def test_lab_page_and_turn(monkeypatch):
     monkeypatch.setenv("LAB_PASSCODE", "pw")
     assert client.post("/api/lab/chat", json=payload, headers={"X-Pass": "no"}).status_code == 401
     assert client.post("/api/lab/chat", json={**payload, "system": " "}, headers={"X-Pass": "pw"}).status_code == 400
+
+
+def test_chat_store_clean():
+    from zipfit import chat_store
+    c = chat_store.clean({"sid": "web-1", "author": "건", "name": "신촌 방 찾기", "started": "2026-12-10T05:00:00Z",
+                          "turns": [{"role": "user", "text": "연세대", "at": "x"}, {"role": "ai", "text": "답", "seconds": "1.23", "at": "y"},
+                                    {"role": "hack", "text": "x"}]})
+    assert c["author"] == "건" and c["name"] == "신촌 방 찾기" and [t["role"] for t in c["turns"]] == ["user", "ai"] and c["turns"][1]["seconds"] == 1.2
+    assert chat_store.clean({"sid": "", "turns": []}) is None
+
+
+def test_api_chats_disabled(monkeypatch):
+    monkeypatch.delenv("KV_REST_API_URL", raising=False)
+    monkeypatch.delenv("KV_REST_API_TOKEN", raising=False)
+    monkeypatch.delenv("UPSTASH_REDIS_REST_URL", raising=False)
+    monkeypatch.delenv("UPSTASH_REDIS_REST_TOKEN", raising=False)
+    monkeypatch.delenv("CHAT_PASSCODE", raising=False)
+    from starlette.testclient import TestClient
+    import importlib, server as srv
+    client = TestClient(importlib.reload(srv).build_app())
+    r = client.get("/api/chats").json()
+    assert r["ok"] is False and r["shared"] is False
