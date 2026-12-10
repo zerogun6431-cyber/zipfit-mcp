@@ -142,6 +142,10 @@ CHAT_HTML = r"""<!doctype html>
   #panel .top { display:flex; gap:8px; align-items:center; padding:6px 2px 10px; font-size:12.5px; font-weight:600; color:#6b7280; }
   #panel .top button { margin-left:auto; font-weight:400; }
   #panel .prof { border-bottom:1px solid #eef0f4; padding-bottom:10px; margin-bottom:8px; }
+  #panel .share { border:1px solid #e8eaef; background:#fbfbfc; border-radius:12px; padding:10px 12px; margin-bottom:10px; }
+  #panel .share .top { padding:0 0 4px; }
+  #panel .share .note { padding:0 0 8px; }
+  #panel .share .top button { margin-left:0; }
   #panel .prof .it.cur span { font-weight:700; }
   #panel .note { font-size:12px; color:#9aa0b0; padding:2px 2px 8px; }
   #log { flex:1; overflow-y:auto; padding:24px 20px 16px; display:flex; flex-direction:column; gap:12px; max-width:760px; width:100%; margin:0 auto; }
@@ -219,6 +223,7 @@ function ensureProfiles() {
 }
 function setCurrentProfile(id) {
   const p = profiles.find(x => x.id === id); if (!p || (currentProfile && p.id === currentProfile.id)) return;
+  endSession();
   currentProfile = p; try { localStorage.setItem(CURRENT_KEY, p.id); } catch (e) {}
   renderWho(); $("log").innerHTML = ""; newSession();
   add("sys", `사용자를 '${p.name}'(으)로 바꿨어요. 이 사용자의 대화만 보여요.`);
@@ -244,9 +249,9 @@ function deleteProfile(id) {
   renderWho(); $("log").innerHTML = ""; newSession(); add("sys", `'${p.name}' 사용자를 지웠어요.`);
   if (!$("panel").hidden) renderPanel();
 }
-function exportProfile() {
-  const data = { app: "zipfit-chat", version: 1, profile: { id: currentProfile.id, name: currentProfile.name, created: currentProfile.created }, exportedAt: now(), conversations: loadAll() };
-  download(`zipfit_chat_${currentProfile.id}_${fileStamp(now())}.json`, JSON.stringify(data, null, 2), "application/json");
+function shareList() {
+  const data = { app: "zipfit-chat", version: 1, sharedBy: currentProfile ? currentProfile.name : "", exportedAt: now(), conversations: loadAll() };
+  download(`zipfit_chat_list_${fileStamp(now())}.json`, JSON.stringify(data, null, 2), "application/json");
 }
 function handleImportFile(file) {
   if (!file) return;
@@ -301,6 +306,10 @@ function newSession() {
   sid = "web-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
   conv = { sid, host: HOST, started: now(), turns: [] };
 }
+function endSession() {
+  if (!conv || !conv.turns.length) return "";
+  const title = convTitle(conv); persist(); return title;
+}
 function add(cls, text) { const d = document.createElement("div"); d.className = cls; d.textContent = text; $("log").appendChild(d); $("log").scrollTop = $("log").scrollHeight; return d; }
 function addAnswer(text, seconds, at) {
   const d = document.createElement("div"); d.className = "m ai"; d.innerHTML = md(text); $("log").appendChild(d);
@@ -354,19 +363,20 @@ function renderPanel() {
   }
   const mk = document.createElement("button"); mk.type = "button"; mk.textContent = "새 사용자 만들기"; mk.onclick = () => createProfile();
   prof.appendChild(mk); p.appendChild(prof);
-  const io = document.createElement("div"); io.className = "top"; io.textContent = "이 사용자의 기록만 내보내기/가져오기 해요.";
-  const ex = document.createElement("button"); ex.type = "button"; ex.textContent = "내보내기(.json)"; ex.onclick = () => exportProfile();
+  const share = document.createElement("div"); share.className = "share";
+  const sh = document.createElement("div"); sh.className = "top"; sh.textContent = "목록 공유";
+  share.appendChild(sh);
+  const sn = document.createElement("div"); sn.className = "note";
+  sn.textContent = "전체 목록 파일을 다른 사람에게 보내면, 그 사람도 이 페이지 기록에서 '가져오기'를 눌러 자기 브라우저에 저장할 수 있어요. 로그인 없이 파일로만 공유돼요.";
+  share.appendChild(sn);
+  const srow = document.createElement("div"); srow.className = "top";
+  const sj = document.createElement("button"); sj.type = "button"; sj.textContent = "전체 목록 받기(.json)"; sj.onclick = () => shareList();
+  const st = document.createElement("button"); st.type = "button"; st.textContent = "전체 목록 받기(.txt)";
+  st.onclick = () => download(`zipfit_chat_all_${fileStamp(now())}.txt`, "﻿" + a.map(toText).join("\n\n==========\n\n"), "text/plain;charset=utf-8");
   const im = document.createElement("button"); im.type = "button"; im.textContent = "가져오기(.json)"; im.onclick = () => $("imp").click();
-  io.append(ex, im); p.appendChild(io);
+  srow.append(sj, st, im); share.appendChild(srow); p.appendChild(share);
   const top = document.createElement("div"); top.className = "top";
   top.textContent = a.length ? `저장된 대화 ${a.length}개 (이 브라우저에만 저장, 최대 ${MAXC}개)` : "저장된 대화가 없어요.";
-  if (a.length) {
-    const all = document.createElement("button"); all.type = "button"; all.textContent = "모두 받기(.txt)";
-    all.onclick = () => download(`zipfit_chat_all_${fileStamp(now())}.txt`, "﻿" + a.map(toText).join("\n\n==========\n\n"), "text/plain;charset=utf-8");
-    const js = document.createElement("button"); js.type = "button"; js.textContent = "모두 받기(.json)";
-    js.onclick = () => download(`zipfit_chat_all_${fileStamp(now())}.json`, JSON.stringify(a, null, 2), "application/json");
-    top.append(all, js);
-  }
   p.appendChild(top);
   for (const c of a) {
     const it = document.createElement("div"); it.className = "it" + (conv && c.sid === conv.sid ? " cur" : "");
@@ -382,8 +392,9 @@ function renderPanel() {
     it.append(sp, sm, op, rn, dl, rm); p.appendChild(it);
   }
 }
-ensureProfiles(); newSession(); add("sys", "새 대화를 시작했어요. 대화는 이 브라우저에 이 사용자별로 자동 저장돼요. 다른 기기로 옮기려면 기록에서 내보내기/가져오기를 쓰세요.");
-$("new").onclick = () => { if (busy) return; $("log").innerHTML = ""; newSession(); add("sys", "새 대화를 시작했어요."); $("q").focus(); };
+ensureProfiles(); newSession(); add("sys", "새 대화를 시작했어요. 대화는 이 브라우저에 이 사용자별로 자동 저장돼요. 새 대화를 열면 이전 대화는 기록에 자동 저장되고, 기록에서 전체 목록 파일로 받아 다른 사람과 공유할 수 있어요.");
+window.addEventListener("beforeunload", () => persist());
+$("new").onclick = () => { if (busy) return; const saved = endSession(); $("log").innerHTML = ""; newSession(); add("sys", saved ? `이전 대화 '${saved}'은(는) 기록에 자동 저장됐어요. 새 대화를 시작했어요.` : "새 대화를 시작했어요."); $("q").focus(); };
 $("dl").onclick = () => { if (!conv.turns.length) { add("sys", "아직 저장할 대화가 없어요."); return; } dlConv(conv); };
 $("hist").onclick = () => { const p = $("panel"); p.hidden = !p.hidden; if (!p.hidden) renderPanel(); };
 $("prof").onclick = () => { const p = $("panel"); p.hidden = !p.hidden; if (!p.hidden) renderPanel(); };
