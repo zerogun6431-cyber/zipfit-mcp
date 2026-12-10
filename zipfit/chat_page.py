@@ -146,6 +146,9 @@ CHAT_HTML = r"""<!doctype html>
   #panel .share .top { padding:0 0 4px; }
   #panel .share .note { padding:0 0 8px; }
   #panel .share .top button { margin-left:0; }
+  #panel .tabs { display:flex; gap:6px; padding:2px 0 10px; }
+  #panel .tabs button.on { background:#3b5bfd; color:#fff; border-color:#3b5bfd; }
+  #panel .it b { font-weight:600; color:#3b5bfd; flex:none; }
   #panel .prof .it.cur span { font-weight:700; }
   #panel .note { font-size:12px; color:#9aa0b0; padding:2px 2px 8px; }
   #log { flex:1; overflow-y:auto; padding:24px 20px 16px; display:flex; flex-direction:column; gap:12px; max-width:760px; width:100%; margin:0 auto; }
@@ -276,7 +279,13 @@ function handleImportFile(file) {
   };
   rd.readAsText(file);
 }
-let sid = "", pass = "", busy = false, conv = null;
+let sid = "", pass = "", busy = false, conv = null, viewOnly = false, tab = "mine", shared = null;
+async function api(url, opt) {
+  opt = opt || {}; const h = Object.assign({ "Content-Type": "application/json" }, opt.headers || {});
+  let r = await fetch(url, Object.assign({}, opt, { headers: Object.assign({}, h, { "X-Pass": pass }) }));
+  if (r.status === 401) { pass = prompt("비밀번호를 입력하세요") || ""; r = await fetch(url, Object.assign({}, opt, { headers: Object.assign({}, h, { "X-Pass": pass }) })); }
+  return r.json();
+}
 function now() { return new Date().toISOString(); }
 function hms(iso) { const t = new Date(iso); return [t.getHours(), t.getMinutes(), t.getSeconds()].map(x => String(x).padStart(2, "0")).join(":"); }
 function stamp(iso) { const t = new Date(iso); return t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0") + "-" + String(t.getDate()).padStart(2, "0") + " " + hms(iso); }
@@ -299,12 +308,14 @@ function renameConv(sid) {
 }
 function persist() {
   if (!conv || !conv.turns.length) return;
+  conv.author = currentProfile ? currentProfile.name : "이름 없음";
   const a = loadAll().filter(c => c.sid !== conv.sid); a.unshift(conv); saveAll(a);
-  if (!$("panel").hidden) renderPanel();
+  if (shared !== false) api("/api/chats", { method: "POST", body: JSON.stringify({ conv }) }).then(d => { shared = d.shared !== false; }).catch(() => {});
+  if (!$("panel").hidden && tab === "mine") renderPanel();
 }
 function newSession() {
   sid = "web-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
-  conv = { sid, host: HOST, started: now(), turns: [] };
+  conv = { sid, host: HOST, started: now(), turns: [] }; viewOnly = false;
 }
 function endSession() {
   if (!conv || !conv.turns.length) return "";
@@ -322,6 +333,7 @@ function addAnswer(text, seconds, at) {
 function toText(c) {
   const L = ["집핏 엔드포인트 대화 기록", "엔드포인트: " + c.host, "세션: " + c.sid, "시작: " + stamp(c.started), "턴 수: " + c.turns.filter(t => t.role === "user").length, ""];
   if ((c.name || "").trim()) L.splice(3, 0, "이름: " + c.name.trim());
+  if (c.author) L.splice(3, 0, "작성자: " + String(c.author).slice(0, 20));
   for (const t of c.turns) {
     if (t.role === "user") L.push(`[${hms(t.at)}] 사용자:`, t.text, "");
     else if (t.role === "ai") L.push(`[${hms(t.at)}] 집핏 (${t.seconds}초):`, t.text, "");
@@ -336,20 +348,30 @@ function download(name, body, type) {
   setTimeout(() => URL.revokeObjectURL(u), 1000);
 }
 function dlConv(c) { download(`zipfit_chat_${fileStamp(c.started)}.txt`, "﻿" + toText(c), "text/plain;charset=utf-8"); }
-function showConv(c) {
-  $("log").innerHTML = ""; add("sys", `저장된 대화 · ${convTitle(c)} · ${stamp(c.started)} · 이어서 보내면 같은 세션으로 이어져요.`);
+function showConv(c, ro) {
+  $("log").innerHTML = "";
+  add("sys", ro ? `${c.author || "이름 없음"}님의 대화 · ${convTitle(c)} · ${stamp(c.started)} · 보기 전용이에요. 보내면 새 대화로 시작해요.`
+                : `저장된 대화 · ${convTitle(c)} · ${stamp(c.started)} · 이어서 보내면 같은 세션으로 이어져요.`);
   for (const t of c.turns) {
     if (t.role === "user") add("m me", t.text);
     else if (t.role === "ai") addAnswer(t.text, t.seconds, t.at);
     else add("err", t.text);
   }
 }
-function renderPanel() {
+function tabs(p) {
+  const t = document.createElement("div"); t.className = "tabs";
+  for (const [k, label] of [["mine", "내 기록"], ["team", "팀 기록"]]) {
+    const b = document.createElement("button"); b.type = "button"; b.textContent = label; if (tab === k) b.className = "on";
+    b.onclick = () => { tab = k; renderPanel(); }; t.appendChild(b);
+  }
+  p.appendChild(t);
+}
+async function renderPanel() {
   const a = loadAll(); const p = $("panel"); p.innerHTML = "";
   const prof = document.createElement("div"); prof.className = "prof";
   const ph = document.createElement("div"); ph.className = "top"; ph.textContent = `현재 사용자: ${currentProfile.name} · 사용자 ${profiles.length}명`;
   prof.appendChild(ph);
-  const note = document.createElement("div"); note.className = "note"; note.textContent = "로그인 없이, 이 브라우저에서 별명만으로 구분해요. 다른 사용자의 기록은 보이지 않아요.";
+  const note = document.createElement("div"); note.className = "note"; note.textContent = "로그인 없이, 이 브라우저에서 별명만으로 구분해요. 팀 기록 탭에서는 다른 브라우저의 대화도 볼 수 있어요.";
   prof.appendChild(note);
   for (const pr of profiles) {
     const it = document.createElement("div"); it.className = "it" + (pr.id === currentProfile.id ? " cur" : "");
@@ -375,24 +397,50 @@ function renderPanel() {
   st.onclick = () => download(`zipfit_chat_all_${fileStamp(now())}.txt`, "﻿" + a.map(toText).join("\n\n==========\n\n"), "text/plain;charset=utf-8");
   const im = document.createElement("button"); im.type = "button"; im.textContent = "가져오기(.json)"; im.onclick = () => $("imp").click();
   srow.append(sj, st, im); share.appendChild(srow); p.appendChild(share);
-  const top = document.createElement("div"); top.className = "top";
-  top.textContent = a.length ? `저장된 대화 ${a.length}개 (이 브라우저에만 저장, 최대 ${MAXC}개)` : "저장된 대화가 없어요.";
-  p.appendChild(top);
-  for (const c of a) {
-    const it = document.createElement("div"); it.className = "it" + (conv && c.sid === conv.sid ? " cur" : "");
-    const n = c.turns.filter(t => t.role === "user").length;
-    const sp = document.createElement("span"); sp.textContent = convTitle(c);
-    const sm = document.createElement("small"); sm.textContent = `${stamp(c.started)} · ${n}턴`;
+  tabs(p);
+  const top = document.createElement("div"); top.className = "top"; p.appendChild(top);
+  if (tab === "mine") {
+    top.textContent = a.length ? `저장된 대화 ${a.length}개 (이 브라우저에만 저장, 최대 ${MAXC}개)` : "저장된 대화가 없어요.";
+    for (const c of a) {
+      const it = document.createElement("div"); it.className = "it" + (conv && c.sid === conv.sid ? " cur" : "");
+      const n = c.turns.filter(t => t.role === "user").length;
+      const sp = document.createElement("span"); sp.textContent = convTitle(c);
+      const sm = document.createElement("small"); sm.textContent = `${stamp(c.started)} · ${n}턴`;
+      const op = document.createElement("button"); op.type = "button"; op.textContent = "열기";
+      op.onclick = () => { if (busy) return; conv = c; sid = c.sid; viewOnly = false; showConv(c); p.hidden = true; };
+      const rn = document.createElement("button"); rn.type = "button"; rn.textContent = "이름 바꾸기"; rn.onclick = () => renameConv(c.sid);
+      const dl = document.createElement("button"); dl.type = "button"; dl.textContent = "받기"; dl.onclick = () => dlConv(c);
+      const rm = document.createElement("button"); rm.type = "button"; rm.textContent = "삭제";
+      rm.onclick = () => { if (!confirm(`'${convTitle(c)}' 대화를 지울까요? (팀 기록에서도 지워져요)`)) return; saveAll(loadAll().filter(x => x.sid !== c.sid)); api("/api/chats", { method: "POST", body: JSON.stringify({ delete: c.sid }) }).catch(() => {}); renderPanel(); };
+      it.append(sp, sm, op, rn, dl, rm); p.appendChild(it);
+    }
+    return;
+  }
+  top.textContent = "팀 기록을 불러오는 중…";
+  let d; try { d = await api("/api/chats"); } catch (e) { d = { ok: false, error: "서버에 연결하지 못했어요." }; }
+  if (tab !== "team" || p.hidden) return;
+  if (!d.ok) { top.textContent = d.shared === false ? "공유 저장소가 아직 연결되지 않았어요. (Vercel에 Upstash Redis 연결 필요)" : (d.error || "불러오지 못했어요."); return; }
+  top.textContent = d.items.length ? `팀 대화 ${d.items.length}개 (모든 브라우저에서 보여요)` : "팀 기록이 아직 없어요.";
+  const full = async it => { const r = await api("/api/chats?sid=" + encodeURIComponent(it.sid)); return r.conv; };
+  for (const it of d.items) {
+    const row = document.createElement("div"); row.className = "it" + (conv && it.sid === conv.sid ? " cur" : "");
+    const w = document.createElement("b"); w.textContent = it.author || "이름 없음";
+    const sp = document.createElement("span"); sp.textContent = ((it.name || it.first || "").replace(/\s+/g, " ")) || "이름 없는 대화";
+    const sm = document.createElement("small"); sm.textContent = `${stamp(it.started)} · ${it.n}턴`;
     const op = document.createElement("button"); op.type = "button"; op.textContent = "열기";
-    op.onclick = () => { if (busy) return; conv = c; sid = c.sid; showConv(c); p.hidden = true; };
-    const rn = document.createElement("button"); rn.type = "button"; rn.textContent = "이름 바꾸기"; rn.onclick = () => renameConv(c.sid);
-    const dl = document.createElement("button"); dl.type = "button"; dl.textContent = "받기"; dl.onclick = () => dlConv(c);
-    const rm = document.createElement("button"); rm.type = "button"; rm.textContent = "삭제";
-    rm.onclick = () => { if (!confirm(`'${convTitle(c)}' 대화를 지울까요?`)) return; saveAll(loadAll().filter(x => x.sid !== c.sid)); renderPanel(); };
-    it.append(sp, sm, op, rn, dl, rm); p.appendChild(it);
+    op.onclick = async () => { if (busy) return; const c = await full(it); if (!c) return; if (c.sid === sid) { viewOnly = false; showConv(c); } else { viewOnly = true; showConv(c, true); } p.hidden = true; };
+    const dl = document.createElement("button"); dl.type = "button"; dl.textContent = "받기";
+    dl.onclick = async () => { const c = await full(it); if (c) dlConv(c); };
+    row.append(w, sp, sm, op, dl);
+    if (currentProfile && it.author === currentProfile.name) {
+      const rm = document.createElement("button"); rm.type = "button"; rm.textContent = "삭제";
+      rm.onclick = async () => { if (!confirm("이 대화를 팀 기록에서 지울까요?")) return; await api("/api/chats", { method: "POST", body: JSON.stringify({ delete: it.sid }) }); renderPanel(); };
+      row.appendChild(rm);
+    }
+    p.appendChild(row);
   }
 }
-ensureProfiles(); newSession(); add("sys", "새 대화를 시작했어요. 대화는 이 브라우저에 이 사용자별로 자동 저장돼요. 새 대화를 열면 이전 대화는 기록에 자동 저장되고, 기록에서 전체 목록 파일로 받아 다른 사람과 공유할 수 있어요.");
+ensureProfiles(); newSession(); add("sys", "새 대화를 시작했어요. 대화는 자동 저장되고 '기록'의 팀 기록에서 다른 브라우저의 대화도 볼 수 있어요.");
 window.addEventListener("beforeunload", () => persist());
 $("new").onclick = () => { if (busy) return; const saved = endSession(); $("log").innerHTML = ""; newSession(); add("sys", saved ? `이전 대화 '${saved}'은(는) 기록에 자동 저장됐어요. 새 대화를 시작했어요.` : "새 대화를 시작했어요."); $("q").focus(); };
 $("dl").onclick = () => { if (!conv.turns.length) { add("sys", "아직 저장할 대화가 없어요."); return; } dlConv(conv); };
@@ -403,17 +451,13 @@ $("q").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey &
 $("f").onsubmit = async e => {
   e.preventDefault();
   const msg = $("q").value.trim(); if (!msg || busy) return;
+  if (viewOnly) { $("log").innerHTML = ""; newSession(); add("sys", "새 대화를 시작했어요."); }
   busy = true; $("send").disabled = true; $("q").value = "";
   add("m me", msg); conv.turns.push({ role: "user", text: msg, at: now() }); persist();
   const wait = add("sys", "답을 기다리는 중…"); const t0 = Date.now();
   const tick = setInterval(() => wait.textContent = `답을 기다리는 중… ${Math.round((Date.now() - t0) / 1000)}초`, 1000);
   try {
-    let r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json", "X-Pass": pass }, body: JSON.stringify({ message: msg, session_id: sid }) });
-    if (r.status === 401) {
-      pass = prompt("비밀번호를 입력하세요") || "";
-      r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json", "X-Pass": pass }, body: JSON.stringify({ message: msg, session_id: sid }) });
-    }
-    const d = await r.json();
+    const d = await api("/api/chat", { method: "POST", body: JSON.stringify({ message: msg, session_id: sid }) });
     wait.remove();
     const at = now();
     if (d.ok) { addAnswer(d.text, d.seconds, at); conv.turns.push({ role: "ai", text: d.text, seconds: d.seconds, at }); }
