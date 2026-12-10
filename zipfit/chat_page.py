@@ -257,6 +257,21 @@ function hms(iso) { const t = new Date(iso); return [t.getHours(), t.getMinutes(
 function stamp(iso) { const t = new Date(iso); return t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0") + "-" + String(t.getDate()).padStart(2, "0") + " " + hms(iso); }
 function loadAll() { if (!currentProfile) return []; return loadAllFor(currentProfile.id); }
 function saveAll(a) { if (!currentProfile) return; try { localStorage.setItem(keyFor(currentProfile.id), JSON.stringify(a.slice(0, MAXC))); } catch (e) {} }
+function convTitle(c) {
+  const n = (c.name || "").trim(); if (n) return n;
+  const f = ((c.turns.find(t => t.role === "user") || {}).text || "").replace(/\s+/g, " ").trim();
+  return f || "이름 없는 대화";
+}
+function renameConv(sid) {
+  const a = loadAll(); const c = a.find(x => x.sid === sid); if (!c) return;
+  const v = prompt("이 대화의 새 이름을 입력하세요.\n비우면 첫 메시지로 다시 표시돼요.", (c.name || "").trim() || convTitle(c));
+  if (v === null) return;
+  const name = v.trim().slice(0, 50);
+  if (name) c.name = name; else delete c.name;
+  saveAll(a);
+  if (conv && conv.sid === sid) { if (name) conv.name = name; else delete conv.name; }
+  renderPanel();
+}
 function persist() {
   if (!conv || !conv.turns.length) return;
   const a = loadAll().filter(c => c.sid !== conv.sid); a.unshift(conv); saveAll(a);
@@ -277,6 +292,7 @@ function addAnswer(text, seconds, at) {
 }
 function toText(c) {
   const L = ["집핏 엔드포인트 대화 기록", "엔드포인트: " + c.host, "세션: " + c.sid, "시작: " + stamp(c.started), "턴 수: " + c.turns.filter(t => t.role === "user").length, ""];
+  if ((c.name || "").trim()) L.splice(3, 0, "이름: " + c.name.trim());
   for (const t of c.turns) {
     if (t.role === "user") L.push(`[${hms(t.at)}] 사용자:`, t.text, "");
     else if (t.role === "ai") L.push(`[${hms(t.at)}] 집핏 (${t.seconds}초):`, t.text, "");
@@ -292,7 +308,7 @@ function download(name, body, type) {
 }
 function dlConv(c) { download(`zipfit_chat_${fileStamp(c.started)}.txt`, "﻿" + toText(c), "text/plain;charset=utf-8"); }
 function showConv(c) {
-  $("log").innerHTML = ""; add("sys", `저장된 대화 · ${stamp(c.started)} · 이어서 보내면 같은 세션으로 이어져요.`);
+  $("log").innerHTML = ""; add("sys", `저장된 대화 · ${convTitle(c)} · ${stamp(c.started)} · 이어서 보내면 같은 세션으로 이어져요.`);
   for (const t of c.turns) {
     if (t.role === "user") add("m me", t.text);
     else if (t.role === "ai") addAnswer(t.text, t.seconds, t.at);
@@ -334,16 +350,16 @@ function renderPanel() {
   p.appendChild(top);
   for (const c of a) {
     const it = document.createElement("div"); it.className = "it" + (conv && c.sid === conv.sid ? " cur" : "");
-    const first = (c.turns.find(t => t.role === "user") || {}).text || "";
     const n = c.turns.filter(t => t.role === "user").length;
-    const sp = document.createElement("span"); sp.textContent = first.replace(/\s+/g, " ");
+    const sp = document.createElement("span"); sp.textContent = convTitle(c);
     const sm = document.createElement("small"); sm.textContent = `${stamp(c.started)} · ${n}턴`;
     const op = document.createElement("button"); op.type = "button"; op.textContent = "열기";
     op.onclick = () => { if (busy) return; conv = c; sid = c.sid; showConv(c); p.hidden = true; };
+    const rn = document.createElement("button"); rn.type = "button"; rn.textContent = "이름 바꾸기"; rn.onclick = () => renameConv(c.sid);
     const dl = document.createElement("button"); dl.type = "button"; dl.textContent = "받기"; dl.onclick = () => dlConv(c);
     const rm = document.createElement("button"); rm.type = "button"; rm.textContent = "삭제";
-    rm.onclick = () => { if (!confirm("이 대화를 지울까요?")) return; saveAll(loadAll().filter(x => x.sid !== c.sid)); renderPanel(); };
-    it.append(sp, sm, op, dl, rm); p.appendChild(it);
+    rm.onclick = () => { if (!confirm(`'${convTitle(c)}' 대화를 지울까요?`)) return; saveAll(loadAll().filter(x => x.sid !== c.sid)); renderPanel(); };
+    it.append(sp, sm, op, rn, dl, rm); p.appendChild(it);
   }
 }
 ensureProfiles(); newSession(); add("sys", "새 대화를 시작했어요. 대화는 이 브라우저에 이 사용자별로 자동 저장돼요. 다른 기기로 옮기려면 기록에서 내보내기/가져오기를 쓰세요.");
