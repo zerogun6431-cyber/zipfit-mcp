@@ -5,6 +5,8 @@
 - 브라우저는 /api/chat 만 부르고, 서버가 빌더 엔드포인트를 대신 부른다. API 키는 Vercel 환경 변수 BMA_API_KEY(또는 BMATEST_API_KEY)에만 둔다.
 - 대화마다 세션 ID를 새로 만들어 X-Session-Id 로 보낸다(같은 대화는 기억, '새 대화'는 처음부터).
 - CHAT_PASSCODE 를 넣어 두면 그 비밀번호를 아는 사람만 쓸 수 있다(토큰·사용료 보호).
+- 에이전트 응답에 들어 있는 MCP 도구 호출 기록(tool_use: 이름·입력값·결과)도 뽑아 답 아래에 보여 준다.
+  빌더 모니터링에는 실행 상세가 없어 도구 호출을 볼 수 없지만, 운영 엔드포인트 응답에는 들어 있다.
 - 로그인 없이 별명만으로 사용자를 구분한다. 기록은 사용자별로 이 브라우저에만 저장되고,
   내보내기/가져오기(.json)로 다른 기기로 옮긴다. 사용자 분리는 보안이 아니다.
 """
@@ -31,6 +33,46 @@ def _text(d) -> str | None:
         return None
 
 
+MAX_TOOL_OUTPUT = 2000
+MAX_TOOL_INPUT = 2000
+
+
+def _tool_calls(d) -> list:
+    """운영 엔드포인트 응답에서 MCP 도구 호출 기록만 뽑는다.
+
+    구조(2026-12-10 직접 호출 확인): results.message.data.content_blocks[*].contents 중
+    type == "tool_use" 인 항목. 이름·입력값·결과 글·오류를 남긴다. 없으면 [].
+    """
+    try:
+        msg = d["outputs"][0]["outputs"][0]["results"]["message"]
+        blocks = (msg.get("data") or {}).get("content_blocks") or msg.get("content_blocks") or []
+    except Exception:  # noqa: BLE001
+        return []
+    tools = []
+    for b in blocks:
+        for c in (b or {}).get("contents") or []:
+            if (c or {}).get("type") != "tool_use":
+                continue
+            name = str(c.get("name") or "")[:80]
+            if not name:
+                continue
+            try:
+                inp = json.dumps(c.get("tool_input") or {}, ensure_ascii=False)[:MAX_TOOL_INPUT]
+            except Exception:  # noqa: BLE001
+                inp = ""
+            out_text = ""
+            try:
+                out_text = str(((c.get("output") or {}).get("content") or [{}])[0].get("text", ""))[:MAX_TOOL_OUTPUT]
+            except Exception:  # noqa: BLE001
+                out_text = ""
+            err = c.get("error")
+            tools.append({"name": name, "input": inp, "output": out_text,
+                          "error": (str(err)[:200] if err else None)})
+            if len(tools) >= 10:
+                return tools
+    return tools
+
+
 def call_agent(message: str, session_id: str) -> dict:
     key = (os.environ.get("BMA_API_KEY") or os.environ.get("BMATEST_API_KEY") or "").strip()
     if not key:
@@ -50,7 +92,7 @@ def call_agent(message: str, session_id: str) -> dict:
     text = _text(d)
     if text is None:
         return {"ok": False, "error": "응답에서 답 글을 찾지 못했어요.", "seconds": round(time.time() - t, 1)}
-    return {"ok": True, "text": text, "seconds": round(time.time() - t, 1)}
+    return {"ok": True, "text": text, "seconds": round(time.time() - t, 1), "tools": _tool_calls(d)}
 
 
 def chat_html() -> str:
@@ -169,6 +211,11 @@ CHAT_HTML = r"""<!doctype html>
   .ai hr { border:0; border-top:1px solid #e4e7ef; width:100%; }
   .meta { align-self:flex-start; font-size:11.5px; color:#9aa0b0; margin-top:-8px; display:flex; gap:8px; align-items:center; }
   .meta button { border:0; background:none; color:#9aa0b0; font:inherit; cursor:pointer; padding:0; text-decoration:underline; }
+  .tools { border-top:1px solid #eef0f4; padding-top:6px; font-size:12.5px; color:#4a5165; }
+  .tools summary { cursor:pointer; color:#3b5bfd; font-weight:600; }
+  .tools .tname { font-weight:700; color:#171a21; margin-top:8px; }
+  .tools pre { background:#f3f4f7; border:1px solid #e4e7ef; border-radius:8px; padding:8px 10px; white-space:pre-wrap; overflow-wrap:anywhere;
+               font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,"D2Coding",monospace; margin:4px 0 0; }
   .err { align-self:center; color:#c92a2a; font-size:13px; }
   .sys { align-self:center; color:#6b7280; font-size:12.5px; background:#eef1f6; border-radius:999px; padding:4px 12px; }
   form { background:#fff; border-top:1px solid #e8eaef; padding:12px 16px 14px; }
@@ -322,8 +369,22 @@ function endSession() {
   const title = convTitle(conv); persist(); return title;
 }
 function add(cls, text) { const d = document.createElement("div"); d.className = cls; d.textContent = text; $("log").appendChild(d); $("log").scrollTop = $("log").scrollHeight; return d; }
-function addAnswer(text, seconds, at) {
-  const d = document.createElement("div"); d.className = "m ai"; d.innerHTML = md(text); $("log").appendChild(d);
+function addAnswer(text, seconds, at, tools) {
+  const d = document.createElement("div"); d.className = "m ai"; d.innerHTML = md(text);
+  if (Array.isArray(tools) && tools.length) {
+    const det = document.createElement("details"); det.className = "tools";
+    const sum = document.createElement("summary");
+    sum.textContent = "도구 호출 " + tools.length + "개: " + tools.map(t => t.name).join(", ");
+    det.appendChild(sum);
+    for (const t of tools) {
+      const nm = document.createElement("div"); nm.className = "tname"; nm.textContent = t.name || "도구"; det.appendChild(nm);
+      if (t.input) { const pre = document.createElement("pre"); pre.textContent = "입력: " + t.input; det.appendChild(pre); }
+      if (t.output) { const pre = document.createElement("pre"); pre.textContent = "결과: " + t.output; det.appendChild(pre); }
+      if (t.error) { const pre = document.createElement("pre"); pre.textContent = "오류: " + t.error; det.appendChild(pre); }
+    }
+    d.appendChild(det);
+  }
+  $("log").appendChild(d);
   const m = document.createElement("div"); m.className = "meta";
   m.textContent = `${hms(at || now())} · ${seconds}초 소요`;
   const c = document.createElement("button"); c.type = "button"; c.textContent = "복사";
@@ -336,7 +397,15 @@ function toText(c) {
   if (c.author) L.splice(3, 0, "작성자: " + String(c.author).slice(0, 20));
   for (const t of c.turns) {
     if (t.role === "user") L.push(`[${hms(t.at)}] 사용자:`, t.text, "");
-    else if (t.role === "ai") L.push(`[${hms(t.at)}] 집핏 (${t.seconds}초):`, t.text, "");
+    else if (t.role === "ai") {
+      L.push(`[${hms(t.at)}] 집핏 (${t.seconds}초):`, t.text, "");
+      for (const tc of (t.tools || [])) {
+        L.push(`  [도구] ${tc.name}: ${tc.input || ""}`);
+        if (tc.output) L.push(`  결과: ${tc.output}`);
+        if (tc.error) L.push(`  오류: ${tc.error}`);
+      }
+      if ((t.tools || []).length) L.push("");
+    }
     else L.push(`[${hms(t.at)}] 오류: ${t.text}`, "");
   }
   return L.join("\n");
@@ -354,7 +423,7 @@ function showConv(c, ro) {
                 : `저장된 대화 · ${convTitle(c)} · ${stamp(c.started)} · 이어서 보내면 같은 세션으로 이어져요.`);
   for (const t of c.turns) {
     if (t.role === "user") add("m me", t.text);
-    else if (t.role === "ai") addAnswer(t.text, t.seconds, t.at);
+    else if (t.role === "ai") addAnswer(t.text, t.seconds, t.at, t.tools);
     else add("err", t.text);
   }
 }
@@ -460,7 +529,7 @@ $("f").onsubmit = async e => {
     const d = await api("/api/chat", { method: "POST", body: JSON.stringify({ message: msg, session_id: sid }) });
     wait.remove();
     const at = now();
-    if (d.ok) { addAnswer(d.text, d.seconds, at); conv.turns.push({ role: "ai", text: d.text, seconds: d.seconds, at }); }
+    if (d.ok) { addAnswer(d.text, d.seconds, at, d.tools); conv.turns.push({ role: "ai", text: d.text, seconds: d.seconds, at, tools: Array.isArray(d.tools) ? d.tools : [] }); }
     else { add("err", d.error || "실패했어요."); conv.turns.push({ role: "err", text: d.error || "실패했어요.", at }); }
   } catch (err) { wait.remove(); add("err", "서버에 연결하지 못했어요."); conv.turns.push({ role: "err", text: "서버에 연결하지 못했어요.", at: now() }); }
   persist();
